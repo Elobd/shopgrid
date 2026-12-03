@@ -10,11 +10,18 @@ const store = {
 const THEMES = { Grün: '#4f9d8d', Mint: '#69b0a2', Tanne: '#2f7a64', Ozean: '#2c6fbb', Koralle: '#e4572e', Pflaume: '#7b4fa3', Graphit: '#4a5258' };
 const USER_COLORS = ['#e4572e', '#2c6fbb', '#3f8f6b', '#7b4fa3', '#e08a1e', '#c2417a'];
 
-let S = store.get('sg_state', null) || { items: [], list: [], recent: [], users: [], categories: [], version: 0 };
+// Gespeicherten Zustand prüfen: alte/kaputte Daten aus früheren Versionen dürfen die App nie blockieren
+function normState(x) {
+  const base = { items: [], list: [], recent: [], users: [], categories: [], shops: [], prices: [], icons: [], version: 0 };
+  if (!x || typeof x !== 'object') return base;
+  for (const k of Object.keys(base)) if (Array.isArray(base[k]) && !Array.isArray(x[k])) x[k] = [];
+  return Object.assign(base, x);
+}
+let S = normState(store.get('sg_state', null));
 let prefs = Object.assign({ view: 'icon', layout: 'grid', theme: 'Grün', mode: 'system', tile: 'm', collapsed: {} }, store.get('sg_prefs', {}));
 if (!THEMES[prefs.theme]) prefs.theme = 'Grün';
 let me = store.get('sg_user', null);
-let outbox = store.get('sg_outbox', []);
+let outbox = (Array.isArray(store.get('sg_outbox', [])) ? store.get('sg_outbox', []) : []).filter(o => o && typeof o.method === 'string' && typeof o.url === 'string');
 let tab = 'list', query = '', loadedBuild = null, pricePanel = false;
 
 // ---------- Diagnose (meldet Fehler an die NAS) ----------
@@ -68,11 +75,11 @@ async function refresh() {
     const fresh = await req('GET', '/api/state');
     if (loadedBuild && fresh.build && fresh.build !== loadedBuild) newVersion(); // neue Version: sanft neu laden, nie mitten im Tippen
     loadedBuild = loadedBuild || fresh.build;
-    S = fresh; store.set('sg_state', S); setOffline(false);
+    S = normState(fresh); store.set('sg_state', S); setOffline(false);
     if (me && !S.users.find(u => u.id === me.id)) me = null;
     render();
     if (!me) userSheet(true);
-  } catch { setOffline(true); }
+  } catch (e) { setOffline(true); dlog('refresh', { msg: String(e && (e.stack || e.message) || e).slice(0, 300) }); }
 }
 let reloadPending = false, lastTouch = Date.now();
 ['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, () => (lastTouch = Date.now()), true));
