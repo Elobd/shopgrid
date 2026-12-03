@@ -22,6 +22,7 @@ async function req(method, url, body, raw) {
   const opt = { method, headers: {} };
   if (raw) { opt.body = raw; opt.headers['Content-Type'] = raw.type || 'image/jpeg'; }
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+  opt.signal = AbortSignal.timeout(raw ? 60000 : 12000); // nie ewig hängen, wenn die Verbindung wackelt
   const r = await fetch(url, opt);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
@@ -47,7 +48,7 @@ async function refresh() {
   try {
     await flush();
     const fresh = await req('GET', '/api/state');
-    if (loadedBuild && fresh.build && fresh.build !== loadedBuild && $('#sheetWrap').hidden) return location.reload(); // neue Version → automatisch neu laden
+    if (loadedBuild && fresh.build && fresh.build !== loadedBuild) newVersion(); // neue Version: sanft neu laden, nie mitten im Tippen
     loadedBuild = loadedBuild || fresh.build;
     S = fresh; store.set('sg_state', S); setOffline(false);
     if (me && !S.users.find(u => u.id === me.id)) me = null;
@@ -55,6 +56,19 @@ async function refresh() {
     if (!me) userSheet(true);
   } catch { setOffline(true); }
 }
+let reloadPending = false, lastTouch = Date.now();
+['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, () => (lastTouch = Date.now()), true));
+function newVersion() {
+  if (reloadPending) return;
+  reloadPending = true;
+  const tryReload = () => {
+    if (!$('#sheetWrap').hidden || Date.now() - lastTouch < 20000 || document.activeElement?.id === 'q') return setTimeout(tryReload, 5000);
+    location.reload();
+  };
+  // sofort, wenn die App gerade im Hintergrund ist; sonst erst nach 20 Sekunden ohne Bedienung
+  if (document.hidden) location.reload(); else setTimeout(tryReload, 5000);
+}
+document.addEventListener('visibilitychange', () => { if (reloadPending && document.hidden) location.reload(); });
 function setOffline(v) { $('#offline').hidden = !v; }
 function live() {
   let es;

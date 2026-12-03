@@ -139,7 +139,7 @@ function state() {
 const SYN = { tomate: 'Paradeiser', tomaten: 'Paradeiser', kartoffel: 'Erdäpfel', kartoffeln: 'Erdäpfel', sahne: 'Schlagobers',
   schlagsahne: 'Schlagobers', quark: 'Topfen', blumenkohl: 'Karfiol', hackfleisch: 'Faschiertes', aprikose: 'Marillen',
   aprikosen: 'Marillen', 'brötchen': 'Semmeln', semmel: 'Semmeln', hefe: 'Germ', 'würstchen': 'Würstel', 'saure sahne': 'Sauerrahm',
-  'hähnchenbrust': 'Hühnerbrust', klopapier: 'Klopapier', toilettenpapier: 'Klopapier', 'pommes frites': 'Pommes' };
+  'hähnchenbrust': 'Hühnerbrust', rot: 'Brot', brod: 'Brot', 'kabanossi': 'Cabanossi', klopapier: 'Klopapier', toilettenpapier: 'Klopapier', 'pommes frites': 'Pommes' };
 function findOrCreateItem(name) {
   name = cap(String(name).trim()).slice(0, 80);
   if (!name) return null;
