@@ -412,6 +412,17 @@ async function api(req, res, url) {
     if (clientLog.length > 200) clientLog.splice(0, clientLog.length - 200);
     return send(res, 200, { ok: true });
   }
+  if (p === '/api/nasstatus' && m === 'POST') {
+    const chunks = []; for await (const c of req) chunks.push(c);
+    nasStatus = new Date().toISOString() + '\n' + Buffer.concat(chunks).toString('utf8').slice(0, 20000);
+    try { fs.writeFileSync(path.join(DATA, 'nasstatus.txt'), nasStatus); } catch {}
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/nasstatus' && m === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    let t = nasStatus; if (!t) try { t = fs.readFileSync(path.join(DATA, 'nasstatus.txt'), 'utf8'); } catch { t = 'Noch keine Meldung von der NAS.'; }
+    return res.end(t);
+  }
   if (p === '/api/clientlog' && m === 'GET') return send(res, 200, clientLog.slice(-60));
 
   if (p === '/api/health') { res.setHeader('Access-Control-Allow-Origin', '*'); return send(res, 200, { ok: true, version }); }
@@ -430,6 +441,7 @@ function serveFile(res, file, cache) {
   });
 }
 
+let nasStatus = '';
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
