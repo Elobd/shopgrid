@@ -39,7 +39,8 @@ setTimeout(() => {
   const c = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
   dlog('load', { w: innerWidth, h: innerHeight, standalone: matchMedia('(display-mode: standalone)').matches, me: me && me.id,
     items: S.items.length, build: S.build, center: c ? `${c.tagName}#${c.id}.${String(c.className).slice(0, 40)}` : null,
-    sheet: !document.getElementById('sheetWrap').hidden, mainLen: document.getElementById('main').innerHTML.length, outbox: outbox.length });
+    sheet: !document.getElementById('sheetWrap').hidden, mainLen: document.getElementById('main').innerHTML.length, outbox: outbox.length,
+    origin: location.origin, secure: isSecureContext, swCtl: !!(navigator.serviceWorker && navigator.serviceWorker.controller), bip: !!installEvt });
 }, 4000);
 
 // ---------- Netzwerk ----------
@@ -606,6 +607,36 @@ $('#meBtn').onclick = () => { tab = 'settings'; render(); };
 $('.sheet-backdrop').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(e => dlog('error', { msg: 'sw: ' + e }));
+
+// ---------- Als App installieren ----------
+const APP_URL = 'https://nas-mag.tail2a5801.ts.net:8443/';
+var installEvt = null;
+const isApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+function installBar(html) {
+  let b = document.getElementById('installBar');
+  if (!html) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'installBar'; document.body.appendChild(b); }
+  b.innerHTML = html;
+}
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); installEvt = e;
+  dlog('install', { msg: 'bereit' });
+  installBar(`<button id="doInstall">📲 ShopGrid als App installieren</button><button class="x" id="noInstall">✕</button>`);
+});
+addEventListener('appinstalled', () => { installBar(''); dlog('install', { msg: 'installiert' }); });
+document.addEventListener('click', async e => {
+  if (e.target.id === 'doInstall' && installEvt) {
+    installEvt.prompt(); const r = await installEvt.userChoice; dlog('install', { msg: r.outcome });
+    installEvt = null; installBar('');
+  }
+  if (e.target.id === 'noInstall') installBar('');
+});
+if (!isSecureContext && !isApp()) {
+  // Diese Adresse (http/IP) kann nicht installiert werden → zur installierbaren Adresse wechseln
+  fetch(APP_URL + 'manifest.webmanifest', { mode: 'no-cors', signal: AbortSignal.timeout(6000) })
+    .then(() => installBar(`<a id="goInstall" href="${APP_URL}">📲 Zum Installieren hier tippen</a>`))
+    .catch(() => dlog('install', { msg: 'https nicht erreichbar' }));
+}
 render();
 live();

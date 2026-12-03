@@ -251,3 +251,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tile .cheap img { inset: 0; width: 100%; height: 100%; }
 .rowitem .cheap { border: 2px solid #fff; border-radius: 5px; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .rowitem .cheap img { inset: 0; width: 100%; height: 100%; }
+
+/* 0.8 Installieren */
+#installBar{position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:60;display:flex;gap:8px}
+#installBar #doInstall,#installBar #goInstall{flex:1;display:block;text-align:center;padding:16px;border:0;border-radius:14px;background:#2e7d6b;color:#fff;font:600 17px system-ui;text-decoration:none;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+#installBar .x{width:52px;border:0;border-radius:14px;background:#555;color:#fff;font-size:18px}
