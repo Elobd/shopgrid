@@ -147,16 +147,25 @@ function priceTag(item, entry) {
   const sh = selectedShop(), pr = sh && priceRow(item.id, sh.id);
   return pr && pr.price != null ? eur(pr.price * qtyOf(entry && entry.spec)) : '';
 }
+// Supermarkt, in dem das Produkt gerade am günstigsten ist
+function cheapestShop(itemId) {
+  let best = null;
+  for (const sh of activeShops()) { const p = priceRow(itemId, sh.id); if (p && p.price != null && (!best || p.price < best.p)) best = { sh, p: p.price }; }
+  return best && best.sh;
+}
+function cheapHTML(itemId) {
+  const sh = cheapestShop(itemId); if (!sh) return '';
+  return `<span class="cheap" title="Am günstigsten bei ${esc(sh.name)}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : esc(sh.name.slice(0, 2))}</span>`;
+}
 function tileHTML(item, { on, ghost, entry } = {}) {
   const showPic = prefs.view === 'photo' && picOf(item);
-  const pt = on && entry ? priceTag(item, entry) : '';
   const who = entry && entry.added_by && userById(entry.added_by);
   return `<button class="tile${on ? ' on' : ''}${ghost ? ' ghost' : ''}${showPic ? ' has-pic' : ''}" data-id="${item.id}">
     ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
     <div class="nm">${esc(item.name)}</div>
     ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
     ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
-    ${pt ? `<span class="pr">${pt}</span>` : ''}
+    ${on ? cheapHTML(item.id) : ''}
   </button>`;
 }
 function rowHTML(item, entry) {
@@ -166,7 +175,7 @@ function rowHTML(item, entry) {
   return `<button class="rowitem" data-id="${item.id}">
     <span class="ri${showPic ? ' pic' : ''}" ${showPic ? `style="background-image:url('${photoUrl(item)}')"` : ''}>${showPic ? '' : iconHTML(item.icon)}</span>
     <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
-    ${pt ? `<span class="rp">${pt}</span>` : ''}
+    ${pt ? `<span class="rp">${pt}</span>` : ''}${cheapHTML(item.id)}
     ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
   </button>`;
 }
@@ -176,7 +185,7 @@ const SVG_ICON = '<span class="fi" style="--i:url(\'/icons/fa/apple-whole.svg\')
 const SVG_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>';
 function listTools() {
   return `<div class="tools">
-    ${priceBtnHTML()}
+
     <div class="seg mini"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
     <div class="seg mini"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
   </div>`;
@@ -184,14 +193,14 @@ function listTools() {
 function priceBtnHTML() {
   const sh = selectedShop(), t = sh && shopTotals().rows.find(r => r.shop.id === sh.id);
   return `<button class="price-btn${pricePanel ? ' open' : ''}" data-pricepanel>
-    <span>Supermarkt · Preisberechnung</span><b>${t && t.n ? `${esc(sh.name)} · ${eur(t.sum)}` : 'Preise berechnen'} ▾</b></button>`;
+    <span>Supermarkt · Preisberechnung</span><b>${t && t.n ? `${esc(sh.name)} · ${eur(t.sum)}` : 'Preise berechnen'}</b><i>${pricePanel ? '▴' : '▾'}</i></button>`;
 }
 function priceStatusHTML() {
   const st = S.price_status || {};
   if (st.loading && !st.loaded_at) return 'Preise werden gerade aus dem Internet geladen …';
   if (!st.loaded_at) return 'Die NAS lädt die aktuellen Preise kurz nach dem Start automatisch.';
   const d = st.date ? new Date(st.date.slice(0, 4) + '-' + st.date.slice(4, 6) + '-' + st.date.slice(6, 8)).toLocaleDateString('de-AT') : '';
-  return `Preise automatisch aus dem Internet (heisse-preise.io)${d ? `, Stand ${d}` : ''}. Verglichen wird je Produkt die günstigste passende Packung. Lidl und Penny veröffentlichen dort nur Aktionsware – fehlende Preise kannst du beim Produkt selbst eintragen (lange drücken).${st.error ? `<br><b>Nicht alles erreichbar:</b> ${esc(st.error)}` : ''}`;
+  return `Preise automatisch aus dem Internet (heisse-preise.io)${d ? `, Stand ${d}` : ''}. Verglichen wird je Produkt die günstigste passende Packung.${(() => { const names = { hofer: 'Hofer', spar: 'Spar', billa: 'Billa', lidl: 'Lidl', penny: 'Penny' }; const empty = Object.entries(st.counts || {}).filter(([, c]) => !c).map(([k]) => names[k] || k); return empty.length ? `<br><b>Derzeit keine Daten von:</b> ${empty.join(', ')} – dort fehlende Preise kannst du beim Produkt selbst eintragen (lange drücken).` : ''; })()}${st.error ? `<br><b>Nicht erreichbar:</b> ${esc(st.error)}` : ''}`;
 }
 function pricePanelHTML() {
   const { rows, best, maxN } = shopTotals();
@@ -234,11 +243,12 @@ function comingCard(icon, title, text) {
 
 function renderList(main) {
   if (!$('#addForm', main)) {
-    main.innerHTML = `<div class="search"><form id="addForm" autocomplete="off">
+    main.innerHTML = `<div id="priceBar"></div><div class="search"><form id="addForm" autocomplete="off">
       <input id="q" type="search" enterkeyhint="done" placeholder="Hinzufügen, z. B. Käse und Eier">
       <button type="submit">+</button></form></div><div id="inner"></div>`;
   }
   const q = $('#q', main); if (q.value !== query) q.value = query;
+  $('#priceBar', main).innerHTML = priceBtnHTML() + (pricePanel ? pricePanelHTML() : '');
   const listItems = S.list.map(e => ({ e, it: itemById(e.item_id) })).filter(x => x.it);
   let html = '';
 
@@ -250,7 +260,7 @@ function renderList(main) {
       ${exact ? '' : `<button class="tile new" data-new="1"><div class="ico">＋</div><div class="nm">${esc(query.trim())}</div></button>`}</div>`, false);
   } else {
     html += `<section class="section" data-key="list"><div class="section-head list-head"><h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}</div>
-      ${pricePanel ? pricePanelHTML() : ''}
+
       ${!listItems.length ? `<div class="empty">Alles erledigt ✓<br>Tippe unten auf ein Produkt oder sag „Alexa, setze … auf die Einkaufsliste“.</div>`
         : prefs.layout === 'rows' ? `<div class="rows">${listItems.map(x => rowHTML(x.it, x.e)).join('')}</div>`
         : `<div class="grid">${listItems.map(x => tileHTML(x.it, { on: true, entry: x.e })).join('')}</div>`}</section>`;
@@ -284,7 +294,7 @@ function renderSettings(main) {
     <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
-    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.5 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.6 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
 

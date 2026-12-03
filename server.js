@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS prices (
     db.prepare("INSERT INTO meta (key, value) VALUES ('shops_v2', '1')").run();
   }
   try { db.exec('ALTER TABLE prices ADD COLUMN url TEXT'); } catch {}
+  try { db.exec('ALTER TABLE prices ADD COLUMN photo_src TEXT'); } catch {}
 }
 db.exec('PRAGMA foreign_keys = ON');
 
@@ -68,6 +69,13 @@ if (!db.prepare("SELECT value FROM meta WHERE key='seeded'").get()) {
   const ins = db.prepare('INSERT OR IGNORE INTO items (name, category, icon) VALUES (?, ?, ?)');
   for (const [cat, list] of Object.entries(SEED)) for (const [name] of list) ins.run(name, cat, ICONS.guess(name).icon);
   db.prepare("INSERT INTO meta (key, value) VALUES ('seeded', '1')").run();
+}
+
+// Neue Produkte aus dem Startsortiment nachtragen (z. B. Baby), vorhandene bleiben unverändert
+if (!db.prepare("SELECT value FROM meta WHERE key='seed_v2'").get()) {
+  const ins = db.prepare('INSERT OR IGNORE INTO items (name, category, icon) VALUES (?, ?, ?)');
+  for (const [name] of SEED['Baby'] || []) ins.run(name, 'Baby', ICONS.guess(name).icon);
+  db.prepare("INSERT INTO meta (key, value) VALUES ('seed_v2', '1')").run();
 }
 
 // Umstellung auf schematische Icons (v0.2): Emoji-Icons ersetzen
@@ -199,8 +207,44 @@ function autoPrices(itemIds) {
       db.prepare('INSERT OR IGNORE INTO prices (item_id, shop) VALUES (?, ?)').run(id, shop);
       db.prepare("UPDATE prices SET price = ?, product = ?, url = ?, source = 'auto', updated_at = CURRENT_TIMESTAMP WHERE item_id = ? AND shop = ?")
         .run(m ? m.price : null, m ? m.product : null, m ? m.url : null, id, shop);
+      if (m && m.url) photoQueue.push({ id, shop, url: m.url });
     }
   }
+  runPhotoQueue();
+}
+
+// Packungsfotos: die NAS holt das Produktbild von der Seite des Supermarkts (nur für Produkte auf der Liste)
+const photoQueue = [];
+let photoBusy = false;
+async function runPhotoQueue() {
+  if (photoBusy) return;
+  photoBusy = true;
+  let any = false;
+  while (photoQueue.length) {
+    const { id, shop, url } = photoQueue.shift();
+    const row = db.prepare('SELECT photo, photo_src, source FROM prices WHERE item_id = ? AND shop = ?').get(id, shop);
+    if (!row || row.source !== 'auto' || (row.photo && row.photo_src === url)) continue;
+    if (row.photo && !row.photo_src) continue; // selbst gewähltes Foto nicht ersetzen
+    try {
+      const page = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } });
+      if (!page.ok) continue;
+      const html = await page.text();
+      const mm = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+      if (!mm) continue;
+      const img = await fetch(mm[1].replace(/&amp;/g, '&'), { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } });
+      const type = img.headers.get('content-type') || '';
+      if (!img.ok || !type.startsWith('image/')) continue;
+      const buf = Buffer.from(await img.arrayBuffer());
+      if (buf.length > 4e6) continue;
+      const file = saveImage(buf, type, `${id}-${shop}`);
+      if (row.photo) rmImage(row.photo);
+      db.prepare('UPDATE prices SET photo = ?, photo_src = ? WHERE item_id = ? AND shop = ?').run(file, url, id, shop);
+      any = true;
+    } catch {}
+    await new Promise(r => setTimeout(r, 800)); // höflich: nicht zu schnell hintereinander
+  }
+  photoBusy = false;
+  if (any) changed();
 }
 
 // ---------- API ----------
@@ -340,7 +384,7 @@ async function api(req, res, url) {
       if (m === 'DELETE') { rmImage(row.photo); db.prepare('UPDATE prices SET photo = NULL WHERE item_id = ? AND shop = ?').run(id, shop); }
       else {
         let file; try { file = await imageFromRequest(req, `${id}-${shop}`); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
-        rmImage(row.photo); db.prepare('UPDATE prices SET photo = ? WHERE item_id = ? AND shop = ?').run(file, id, shop);
+        rmImage(row.photo); db.prepare('UPDATE prices SET photo = ?, photo_src = NULL WHERE item_id = ? AND shop = ?').run(file, id, shop);
       }
       changed(); return send(res, 200, { ok: true });
     }
