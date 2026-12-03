@@ -15,7 +15,7 @@ let prefs = Object.assign({ view: 'icon', layout: 'grid', theme: 'Grün', mode: 
 if (!THEMES[prefs.theme]) prefs.theme = 'Grün';
 let me = store.get('sg_user', null);
 let outbox = store.get('sg_outbox', []);
-let tab = 'list', query = '', loadedBuild = null;
+let tab = 'list', query = '', loadedBuild = null, pricePanel = false;
 
 // ---------- Netzwerk ----------
 async function req(method, url, body, raw) {
@@ -74,6 +74,41 @@ const itemById = id => S.items.find(i => i.id === id);
 const onList = id => S.list.find(l => l.item_id === id);
 const userById = id => S.users.find(u => u.id === id);
 const initial = n => (n || '?').trim().charAt(0).toUpperCase();
+
+// ---------- Supermärkte & Preise ----------
+const activeShops = () => (S.shops || []).filter(s => s.active);
+const shopById = id => (S.shops || []).find(s => s.id === id);
+const priceRow = (itemId, shop) => (S.prices || []).find(p => p.item_id === itemId && p.shop === shop);
+const eur = v => '€ ' + v.toFixed(2).replace('.', ',');
+const logoUrl = sh => `/photos/${encodeURIComponent(sh.logo)}`;
+// "2 Packungen", "3 Stk." → 2 bzw. 3 Stück; Gewichtsangaben zählen vorerst als 1 Packung
+function qtyOf(spec) {
+  const m = String(spec || '').match(/^\s*(\d+)\s*(x|stk\.?|stück|pkg\.?|packung(en)?|pck\.?|flaschen?|dosen?|gläser|glas|becher)?\s*$/i);
+  return m ? Math.max(1, +m[1]) : 1;
+}
+function shopTotals() {
+  const rows = activeShops().map(sh => {
+    let sum = 0, n = 0;
+    for (const e of S.list) {
+      const p = priceRow(e.item_id, sh.id);
+      if (p && p.price != null) { sum += p.price * qtyOf(e.spec); n++; }
+    }
+    return { shop: sh, sum, n };
+  });
+  const maxN = Math.max(0, ...rows.map(r => r.n));
+  const best = maxN ? rows.filter(r => r.n === maxN).sort((a, b) => a.sum - b.sum)[0] : null;
+  return { rows, best: best && best.shop.id, maxN };
+}
+function selectedShop() {
+  if (prefs.shop && shopById(prefs.shop)?.active) return shopById(prefs.shop);
+  const b = shopTotals().best; return b ? shopById(b) : null;
+}
+function renderShopBadge() {
+  const sh = selectedShop(), el = $('#shopBadge');
+  if (!el) return;
+  el.hidden = !sh;
+  if (sh) el.innerHTML = sh.logo ? `<img src="${logoUrl(sh)}" alt="${esc(sh.name)}">` : `<b>${esc(sh.name)}</b>`;
+}
 function applyPrefs() {
   const root = document.documentElement;
   root.style.setProperty('--accent', THEMES[prefs.theme] || THEMES['Grün']);
@@ -84,6 +119,7 @@ function applyPrefs() {
   const m = me && userById(me.id);
   $('#meBtn').textContent = m ? initial(m.name) : '?';
   $('#meBtn').style.background = m ? m.color : '#555';
+  renderShopBadge();
 }
 function savePrefs() { store.set('sg_prefs', prefs); applyPrefs(); }
 
@@ -101,23 +137,36 @@ function iconHTML(icon) {
   if (String(icon).startsWith('fa:')) return `<span class="fi" style="--i:url('/icons/fa/${encodeURIComponent(icon.slice(3))}.svg')"></span>`;
   return `<span class="emo">${esc(icon)}</span>`;
 }
-const photoUrl = it => `/photos/${encodeURIComponent(it.photo)}`;
+// Foto: zuerst die Packung des gewählten Supermarkts, sonst das allgemeine Foto
+function picOf(it) {
+  const sh = selectedShop(), pr = sh && priceRow(it.id, sh.id);
+  return pr && pr.photo ? pr.photo : it.photo;
+}
+const photoUrl = it => `/photos/${encodeURIComponent(picOf(it))}`;
+function priceTag(item, entry) {
+  const sh = selectedShop(), pr = sh && priceRow(item.id, sh.id);
+  return pr && pr.price != null ? eur(pr.price * qtyOf(entry && entry.spec)) : '';
+}
 function tileHTML(item, { on, ghost, entry } = {}) {
-  const showPic = prefs.view === 'photo' && item.photo;
+  const showPic = prefs.view === 'photo' && picOf(item);
+  const pt = on && entry ? priceTag(item, entry) : '';
   const who = entry && entry.added_by && userById(entry.added_by);
   return `<button class="tile${on ? ' on' : ''}${ghost ? ' ghost' : ''}${showPic ? ' has-pic' : ''}" data-id="${item.id}">
     ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
     <div class="nm">${esc(item.name)}</div>
     ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
     ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
+    ${pt ? `<span class="pr">${pt}</span>` : ''}
   </button>`;
 }
 function rowHTML(item, entry) {
-  const showPic = prefs.view === 'photo' && item.photo;
+  const showPic = prefs.view === 'photo' && picOf(item);
+  const pt = priceTag(item, entry);
   const who = entry && entry.added_by && userById(entry.added_by);
   return `<button class="rowitem" data-id="${item.id}">
     <span class="ri${showPic ? ' pic' : ''}" ${showPic ? `style="background-image:url('${photoUrl(item)}')"` : ''}>${showPic ? '' : iconHTML(item.icon)}</span>
     <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
+    ${pt ? `<span class="rp">${pt}</span>` : ''}
     ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
   </button>`;
 }
@@ -127,8 +176,24 @@ const SVG_ICON = '<span class="fi" style="--i:url(\'/icons/fa/apple-whole.svg\')
 const SVG_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>';
 function listTools() {
   return `<div class="tools">
+    <button class="price-btn${pricePanel ? ' open' : ''}" data-pricepanel><span>Supermarkt</span><b>Preisberechnung</b></button>
     <div class="seg mini"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
     <div class="seg mini"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
+  </div>`;
+}
+function pricePanelHTML() {
+  const { rows, best, maxN } = shopTotals();
+  const sel = selectedShop();
+  const n = S.list.length;
+  return `<div class="price-panel">
+    <div class="pp-top"><b>Preise für ${n} ${n === 1 ? 'Produkt' : 'Produkte'} auf der Liste</b>
+      <button class="chip${!prefs.shop ? ' on' : ''}" data-pickshop="">Automatisch den günstigsten</button></div>
+    ${rows.map(r => `<div class="pp-row${sel && sel.id === r.shop.id ? ' sel' : ''}" data-pickshop="${r.shop.id}">
+      <div class="logo-drop" data-shop="${r.shop.id}" title="Logo hierher ziehen oder antippen">${r.shop.logo ? `<img src="${logoUrl(r.shop)}" alt="">` : '<small>Logo hierher ziehen</small>'}</div>
+      <div class="pp-name"><b>${esc(r.shop.name)}</b><small>${r.n} von ${n} mit Preis${r.n < n && r.n ? ' · Rest fehlt noch' : ''}</small></div>
+      <div class="pp-sum">${r.n ? eur(r.sum) : '–'}${best === r.shop.id && maxN ? '<span class="badge">günstigster</span>' : ''}</div>
+    </div>`).join('')}
+    <p class="pp-note">Tippe auf einen Supermarkt, um ihn auszuwählen: Dann zeigt die Liste dessen Preise und – in der Fotoansicht – dessen Packungen. Preise und Packungsfotos trägst du beim Produkt ein (lange drücken). Automatische Preise inklusive Aktionen der nächsten 3 Tage kommen im nächsten Schritt.</p>
   </div>`;
 }
 function section(key, title, count, inner, collapsible = true) {
@@ -146,6 +211,7 @@ function render() {
   $('#subtitle').textContent = tab === 'list' ? (n ? `${n} ${n === 1 ? 'Produkt' : 'Produkte'} auf der Liste` : 'Liste ist leer') : 'Einkaufsliste';
   const main = $('#main');
   if (tab === 'list') return renderList(main);
+  pricePanel = false;
   if (tab === 'settings') return renderSettings(main);
   main.innerHTML = `<div class="page">${tab === 'recipes' ? comingCard('🍲', 'Rezepte', 'Eigene Rezepte anlegen, aus dem Internet übernehmen (Teilen → ShopGrid), Zutaten mit einem Tipp auf die Liste – Mengen werden zu Packungen zusammengerechnet. Dazu der Koch-Modus Schritt für Schritt für den Monsieur Cuisine Smart.') : comingCard('🧾', 'Belege & Preisvergleich', 'Kassenbon fotografieren → Produkte werden erkannt und euren Produkten zugeordnet. Danach: Preisvergleich Spar · Hofer · Lidl · Penny (Billa im Ausnahmefall) inklusive Aktionen und Ausgabenübersicht.')}</div>`;
 }
@@ -171,18 +237,19 @@ function renderList(main) {
       ${exact ? '' : `<button class="tile new" data-new="1"><div class="ico">＋</div><div class="nm">${esc(query.trim())}</div></button>`}</div>`, false);
   } else {
     html += `<section class="section" data-key="list"><div class="section-head list-head"><h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}</div>
+      ${pricePanel ? pricePanelHTML() : ''}
       ${!listItems.length ? `<div class="empty">Alles erledigt ✓<br>Tippe unten auf ein Produkt oder sag „Alexa, setze … auf die Einkaufsliste“.</div>`
         : prefs.layout === 'rows' ? `<div class="rows">${listItems.map(x => rowHTML(x.it, x.e)).join('')}</div>`
         : `<div class="grid">${listItems.map(x => tileHTML(x.it, { on: true, entry: x.e })).join('')}</div>`}</section>`;
     const recent = S.recent.map(r => itemById(r.item_id)).filter(i => i && !onList(i.id)).slice(0, 12);
     if (recent.length) html += section('recent', 'Zuletzt gekauft', recent.length, `<div class="grid">${recent.map(i => tileHTML(i)).join('')}</div>`);
     for (const cat of S.categories) {
-      const items = S.items.filter(i => i.category === cat);
+      const items = S.items.filter(i => i.category === cat && !onList(i.id));
       if (!items.length) continue;
-      html += section('cat:' + cat, cat, items.length, `<div class="grid">${items.map(i => tileHTML(i, { ghost: !!onList(i.id) })).join('')}</div>`);
+      html += section('cat:' + cat, cat, items.length, `<div class="grid">${items.map(i => tileHTML(i)).join('')}</div>`);
     }
-    const other = S.items.filter(i => !S.categories.includes(i.category));
-    if (other.length) html += section('cat:?', 'Weitere', other.length, `<div class="grid">${other.map(i => tileHTML(i, { ghost: !!onList(i.id) })).join('')}</div>`);
+    const other = S.items.filter(i => !S.categories.includes(i.category) && !onList(i.id));
+    if (other.length) html += section('cat:?', 'Weitere', other.length, `<div class="grid">${other.map(i => tileHTML(i)).join('')}</div>`);
   }
   $('#inner', main).innerHTML = html;
 }
@@ -201,7 +268,10 @@ function renderSettings(main) {
     <div class="card"><h3>Personen</h3>${users || '<p>Noch niemand angelegt.</p>'}
       <div class="row"><span>Meine Farbe</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
       <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
-    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.3 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+    <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
+      ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
+        <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.4 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
 
@@ -226,11 +296,18 @@ function itemSheet(id) {
     <label class="field"><span>Name</span><input id="fName" value="${esc(it.name)}"></label>
     <label class="field"><span>Kategorie</span><select id="fCat">${S.categories.map(c => `<option${c === it.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     <label class="field"><span>Packungsgröße (für die spätere Mengenberechnung)</span><input id="fPack" value="${esc(it.pack_size || '')}" placeholder="z. B. 500 g, 1 l, 10 Stk."></label>
+    <div class="field"><span>Preise je Supermarkt</span><div class="price-edit">
+      ${activeShops().map(sh => { const pr = priceRow(it.id, sh.id) || {}; return `<div class="pe-row">
+        <span class="pe-shop">${sh.logo ? `<img src="${logoUrl(sh)}" alt="${esc(sh.name)}">` : esc(sh.name)}</span>
+        <input class="pe-price" data-pshop="${sh.id}" inputmode="decimal" placeholder="€" value="${pr.price != null ? String(pr.price.toFixed(2)).replace('.', ',') : ''}">
+        <input class="pe-prod" data-pprod="${sh.id}" placeholder="Produkt, z. B. Milfina Vollmilch 1 l" value="${esc(pr.product || '')}">
+        <button type="button" class="price-pic" data-item="${it.id}" data-shop="${sh.id}" title="Packungsfoto (antippen oder Bild hierher ziehen)" ${pr.photo ? `style="background-image:url('/photos/${encodeURIComponent(pr.photo)}')"` : ''}>${pr.photo ? '' : '📷'}</button>
+      </div>`; }).join('')}</div></div>
     <div class="field"><span>Foto</span><div class="dropzone" tabindex="0">Bild aus dem Browser hierher ziehen<br><small>oder kopieren und hier mit Strg+V einfügen · am Handy: 📷-Taste</small></div></div>
     <div class="field"><span>Icon</span><div class="icon-picks">${(S.icons || []).map(n => `<button type="button" data-icon="fa:${n}" class="${it.icon === 'fa:' + n ? 'on' : ''}">${iconHTML('fa:' + n)}</button>`).join('')}</div></div>
+    <button class="btn photo-big" data-photo>📷 ${it.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}</button>
     <div class="actions">
-      <button class="btn" data-photo>📷 ${it.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}</button>
-      ${it.photo ? '<button class="btn" data-delphoto>Foto entfernen</button>' : '<span></span>'}
+      ${it.photo ? '<button class="btn wide" data-delphoto>Foto entfernen</button>' : ''}
       <button class="btn primary wide" data-save>${e ? 'Speichern' : 'Speichern & auf die Liste'}</button>
       ${e ? '<button class="btn wide" data-check>✓ Abhaken (gekauft)</button>' : ''}
       <button class="btn danger wide" data-delitem>Produkt aus dem Sortiment löschen</button>
@@ -245,6 +322,12 @@ function itemSheet(id) {
   sh.querySelector('[data-save]').onclick = async () => {
     try {
       await send('PATCH', `/api/items/${id}`, { name: $('#fName').value.trim() || it.name, category: $('#fCat').value, icon: chosenIcon, pack_size: $('#fPack').value.trim() });
+      for (const inp of sh.querySelectorAll('[data-pshop]')) {
+        const shop = inp.dataset.pshop, pr = priceRow(id, shop) || {};
+        const price = inp.value.trim(), product = sh.querySelector(`[data-pprod="${shop}"]`).value.trim();
+        const oldPrice = pr.price != null ? String(pr.price.toFixed(2)).replace('.', ',') : '';
+        if (price !== oldPrice || product !== (pr.product || '')) await send('PUT', `/api/prices/${id}/${shop}`, { price, product });
+      }
       if (e) await send('PATCH', `/api/list/${id}`, { spec: $('#fSpec').value.trim() });
       else await send('POST', '/api/list', { item_id: id, user_id: me?.id });
       closeSheet(); refresh();
@@ -315,46 +398,63 @@ async function addText(text) {
 
 // Foto: auf max. 900 px verkleinern, dann hochladen
 let photoTarget = null, sheetItem = null;
-function pickPhoto(id) { photoTarget = id; $('#photoInput').value = ''; $('#photoInput').click(); }
-async function uploadImageFile(id, f) {
+// Ziel eines Bildes: Produktfoto, Packungsfoto je Supermarkt oder Supermarkt-Logo
+const itemTarget = id => ({ url: `/api/items/${id}/photo`, item: id });
+function targetOf(el) {
+  if (el.matches('.logo-drop')) return { url: `/api/shops/${el.dataset.shop}/logo`, logo: true };
+  if (el.matches('.price-pic')) return { url: `/api/prices/${el.dataset.item}/${el.dataset.shop}/photo`, keepSheet: +el.dataset.item };
+  if (el.matches('.dropzone')) return sheetItem ? itemTarget(sheetItem) : null;
+  return el.dataset.id ? itemTarget(+el.dataset.id) : null;
+}
+function pickPhoto(target) {
+  photoTarget = typeof target === 'number' ? itemTarget(target) : target;
+  const inp = $('#photoInput'); inp.value = '';
+  if (photoTarget.logo) inp.removeAttribute('capture'); else inp.setAttribute('capture', 'environment'); // Logos aus der Galerie, Fotos mit der Kamera
+  inp.click();
+}
+async function uploadImageFile(target, f) {
+  if (target.logo && f.size < 1.5e6) return req('POST', target.url, undefined, f); // Logos unverändert (Transparenz bleibt)
   const bmp = await createImageBitmap(f);
   const scale = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
   const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(bmp, 0, 0, c.width, c.height);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
-  await req('POST', `/api/items/${id}/photo`, undefined, blob);
+  await req('POST', target.url, undefined, blob);
 }
-function photoDone() {
+async function photoDone(target) {
+  if (target.logo) { await refresh(); return toast('Logo gespeichert'); }
+  if (target.keepSheet) { await refresh(); itemSheet(target.keepSheet); return toast('Packungsfoto gespeichert'); }
   closeSheet(); refresh();
   toast(prefs.view === 'photo' ? 'Foto gespeichert' : 'Foto gespeichert – zum Anzeigen in der Liste auf „Fotos“ umschalten');
 }
 $('#photoInput').addEventListener('change', async ev => {
   const f = ev.target.files[0]; if (!f || !photoTarget) return;
-  try { await uploadImageFile(photoTarget, f); photoDone(); } catch { toast('Foto konnte nicht gespeichert werden'); }
+  const t = photoTarget;
+  try { await uploadImageFile(t, f); photoDone(t); } catch { toast('Bild konnte nicht gespeichert werden'); }
 });
 // Bild aus dem Browser: Datei, data:-Bild oder Bildadresse
-async function imageFromTransfer(id, dt) {
+async function imageFromTransfer(target, dt) {
   const file = [...(dt.files || [])].find(f => f.type.startsWith('image/'));
-  if (file) return uploadImageFile(id, file);
+  if (file) return uploadImageFile(target, file);
   const items = [...(dt.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'));
-  if (items.length) return uploadImageFile(id, items[0].getAsFile());
+  if (items.length) return uploadImageFile(target, items[0].getAsFile());
   let src = '';
   const html = dt.getData && dt.getData('text/html');
   if (html) { const m = html.match(/<img[^>]+src=["']([^"']+)["']/i); if (m) src = m[1].replace(/&amp;/g, '&'); }
   if (!src) src = ((dt.getData && (dt.getData('text/uri-list') || dt.getData('text/plain'))) || '').split('\n').find(l => /^(https?:|data:image)/i.test(l.trim())) || '';
   src = src.trim();
   if (!src) throw new Error('Kein Bild gefunden');
-  if (src.startsWith('data:image')) return uploadImageFile(id, await (await fetch(src)).blob());
-  await req('PUT', `/api/items/${id}/photo`, { url: src });
+  if (src.startsWith('data:image')) return uploadImageFile(target, await (await fetch(src)).blob());
+  await req('PUT', target.url, { url: src });
 }
-async function handleImageDrop(id, dt) {
+async function handleImageDrop(target, dt) {
   toast('Bild wird geladen …');
-  try { await imageFromTransfer(id, dt); photoDone(); }
+  try { await imageFromTransfer(target, dt); photoDone(target); }
   catch (e) { toast(e.message && e.status ? e.message + ' – Tipp: Bild zuerst groß öffnen, dann ziehen' : 'Kein Bild erkannt – Tipp: Bild zuerst groß öffnen, dann ziehen'); }
 }
 document.addEventListener('dragover', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic');
   if (!t) return;
   ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy';
   document.querySelectorAll('.drop').forEach(x => x !== t && x.classList.remove('drop'));
@@ -362,16 +462,16 @@ document.addEventListener('dragover', ev => {
 });
 document.addEventListener('dragleave', ev => { const t = ev.target.closest && ev.target.closest('.drop'); if (t && !t.contains(ev.relatedTarget)) t.classList.remove('drop'); });
 document.addEventListener('drop', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic');
   if (!t) return;
   ev.preventDefault(); t.classList.remove('drop');
-  const id = t.classList.contains('dropzone') ? sheetItem : +t.dataset.id;
-  if (id) handleImageDrop(id, ev.dataTransfer);
+  const target = targetOf(t);
+  if (target) handleImageDrop(target, ev.dataTransfer);
 });
 document.addEventListener('paste', ev => {
   if ($('#sheetWrap').hidden || !sheetItem || !$('#sheet .dropzone')) return;
   if (ev.target.matches && ev.target.matches('input') && !(ev.clipboardData.files || []).length) return;
-  ev.preventDefault(); handleImageDrop(sheetItem, ev.clipboardData);
+  ev.preventDefault(); handleImageDrop(itemTarget(sheetItem), ev.clipboardData);
 });
 
 // ---------- Ereignisse ----------
@@ -389,6 +489,10 @@ main.addEventListener('contextmenu', ev => {
   if (ev.pointerType !== 'touch' && !longPressed) { clearTimeout(pressTimer); longPressed = true; itemSheet(+t.dataset.id); }
 });
 main.addEventListener('click', ev => {
+  const ld = ev.target.closest('.logo-drop'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
+  if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
+  const ps = ev.target.closest('[data-pickshop]');
+  if (ps) { prefs.shop = ps.dataset.pickshop; savePrefs(); return render(); }
   const t = ev.target.closest('.tile, .rowitem');
   if (t) {
     if (longPressed) { longPressed = false; return; }
@@ -405,6 +509,12 @@ main.addEventListener('click', ev => {
   const uc = ev.target.closest('[data-ucolor]'); if (uc && me) { send('PATCH', `/api/users/${me.id}`, { color: uc.dataset.ucolor }).then(refresh); return; }
   if (ev.target.closest('[data-adduser]')) return userSheet(false);
 });
+main.addEventListener('change', ev => {
+  const a = ev.target.closest('[data-shopactive]');
+  if (a) send('PATCH', `/api/shops/${a.dataset.shopactive}`, { active: a.checked }).then(refresh);
+});
+$('#sheet').addEventListener('click', ev => { const b = ev.target.closest('.price-pic'); if (b) pickPhoto(targetOf(b)); });
+$('#shopBadge').onclick = () => { tab = 'list'; query = ''; pricePanel = true; render(); scrollTo(0, 0); };
 main.addEventListener('input', ev => {
   if (ev.target.id === 'q') { query = ev.target.value; renderList(main); }
 });

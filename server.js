@@ -44,7 +44,18 @@ CREATE TABLE IF NOT EXISTS recipe_ingredients (
   id INTEGER PRIMARY KEY, recipe_id INTEGER REFERENCES recipes(id) ON DELETE CASCADE,
   item_id INTEGER REFERENCES items(id), text TEXT, amount REAL, unit TEXT);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS shops (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, logo TEXT, sort INTEGER DEFAULT 0);
+-- Preis, Produktname und Packungsfoto je Produkt und Supermarkt
+CREATE TABLE IF NOT EXISTS prices (
+  item_id INTEGER REFERENCES items(id) ON DELETE CASCADE, shop TEXT REFERENCES shops(id),
+  price REAL, product TEXT, photo TEXT, promo_price REAL, promo_until TEXT, source TEXT DEFAULT 'manuell',
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (item_id, shop));
 `);
+{
+  const ins = db.prepare('INSERT OR IGNORE INTO shops (id, name, active, sort) VALUES (?, ?, ?, ?)');
+  [['hofer', 'Hofer', 1], ['lidl', 'Lidl', 1], ['spar', 'Spar', 1], ['penny', 'Penny', 1], ['billa', 'Billa', 0]].forEach(([id, n, a], i) => ins.run(id, n, a, i));
+}
 db.exec('PRAGMA foreign_keys = ON');
 
 if (!db.prepare("SELECT value FROM meta WHERE key='seeded'").get()) {
@@ -102,6 +113,8 @@ function state() {
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),
     recent: db.prepare('SELECT item_id, bought_by, bought_at FROM recent ORDER BY bought_at DESC LIMIT 24').all(),
+    shops: db.prepare('SELECT id, name, active, logo FROM shops ORDER BY sort').all(),
+    prices: db.prepare('SELECT item_id, shop, price, product, photo, promo_price, promo_until FROM prices').all(),
   };
 }
 
@@ -140,6 +153,29 @@ function addToList(itemId, spec, userId) {
   } else {
     db.prepare('INSERT INTO list (item_id, spec, added_by) VALUES (?, ?, ?)').run(itemId, spec || null, userId || null);
   }
+}
+
+// ---------- Bilder ----------
+const extOf = t => (t = String(t || '')).includes('png') ? 'png' : t.includes('webp') ? 'webp' : t.includes('svg') ? 'svg' : t.includes('gif') ? 'gif' : 'jpg';
+function saveImage(buf, type, prefix) {
+  const file = `${prefix}-${crypto.randomBytes(4).toString('hex')}.${extOf(type)}`;
+  fs.writeFileSync(path.join(PHOTOS, file), buf);
+  return file;
+}
+const rmImage = f => { if (f) fs.rmSync(path.join(PHOTOS, path.basename(f)), { force: true }); };
+// Bild aus dem Request holen: Datei-Upload (POST) oder Bildadresse aus dem Internet (PUT {url})
+async function imageFromRequest(req, prefix) {
+  if (req.method === 'POST') return saveImage(await readBody(req), req.headers['content-type'], prefix);
+  const { url: src } = await readJson(req);
+  if (!/^https?:\/\//i.test(String(src || ''))) throw Object.assign(new Error('Keine gültige Bildadresse'), { code: 400 });
+  let r;
+  try { r = await fetch(src, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } }); }
+  catch { throw Object.assign(new Error('Bild konnte nicht geladen werden'), { code: 502 }); }
+  const type = r.headers.get('content-type') || '';
+  if (!r.ok || !type.startsWith('image/')) throw Object.assign(new Error('Unter dieser Adresse liegt kein Bild'), { code: 415 });
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 8e6) throw Object.assign(new Error('Bild ist zu groß'), { code: 413 });
+  return saveImage(buf, type, prefix);
 }
 
 // ---------- API ----------
@@ -218,33 +254,13 @@ async function api(req, res, url) {
     const id = +mm[1];
     const it = db.prepare('SELECT photo FROM items WHERE id = ?').get(id);
     if (!it) return send(res, 404, { error: 'Produkt nicht gefunden' });
-    const dropOld = () => { if (it.photo) fs.rmSync(path.join(PHOTOS, it.photo), { force: true }); };
-    if (m === 'POST') {
-      const buf = await readBody(req);
-      const ext = (req.headers['content-type'] || '').includes('png') ? 'png' : (req.headers['content-type'] || '').includes('webp') ? 'webp' : 'jpg';
-      const file = `${id}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-      fs.writeFileSync(path.join(PHOTOS, file), buf);
-      dropOld(); db.prepare('UPDATE items SET photo = ? WHERE id = ?').run(file, id);
-      changed(); return send(res, 200, { photo: file });
-    }
-    if (m === 'PUT') { // Bild-Adresse aus dem Internet (Drag & Drop im Browser): die NAS lädt es selbst
-      const { url: src } = await readJson(req);
-      if (!/^https?:\/\//i.test(String(src || ''))) return send(res, 400, { error: 'Keine gültige Bildadresse' });
-      let r;
-      try { r = await fetch(src, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } }); }
-      catch { return send(res, 502, { error: 'Bild konnte nicht geladen werden' }); }
-      const type = r.headers.get('content-type') || '';
-      if (!r.ok || !type.startsWith('image/')) return send(res, 415, { error: 'Unter dieser Adresse liegt kein Bild' });
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > 8e6) return send(res, 413, { error: 'Bild ist zu groß' });
-      const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : type.includes('svg') ? 'svg' : type.includes('gif') ? 'gif' : 'jpg';
-      const file = `${id}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-      fs.writeFileSync(path.join(PHOTOS, file), buf);
-      dropOld(); db.prepare('UPDATE items SET photo = ? WHERE id = ?').run(file, id);
+    if (m === 'POST' || m === 'PUT') {
+      let file; try { file = await imageFromRequest(req, String(id)); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
+      rmImage(it.photo); db.prepare('UPDATE items SET photo = ? WHERE id = ?').run(file, id);
       changed(); return send(res, 200, { photo: file });
     }
     if (m === 'DELETE') {
-      dropOld(); db.prepare('UPDATE items SET photo = NULL WHERE id = ?').run(id);
+      rmImage(it.photo); db.prepare('UPDATE items SET photo = NULL WHERE id = ?').run(id);
       changed(); return send(res, 200, { ok: true });
     }
   }
@@ -270,6 +286,45 @@ async function api(req, res, url) {
         db.prepare('INSERT INTO recent (item_id, bought_by, bought_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET bought_by = excluded.bought_by, bought_at = CURRENT_TIMESTAMP').run(id, uid);
       }
       changed(uid); return send(res, 200, { ok: true, undo: row || null });
+    }
+  }
+
+  // Supermärkte
+  if ((mm = p.match(/^\/api\/shops\/([a-z0-9-]+)$/)) && m === 'PATCH') {
+    const b = await readJson(req);
+    if (b.active !== undefined) db.prepare('UPDATE shops SET active = ? WHERE id = ?').run(b.active ? 1 : 0, mm[1]);
+    if (b.name) db.prepare('UPDATE shops SET name = ? WHERE id = ?').run(String(b.name).slice(0, 30), mm[1]);
+    changed(); return send(res, 200, { ok: true });
+  }
+  if ((mm = p.match(/^\/api\/shops\/([a-z0-9-]+)\/logo$/))) {
+    const sh = db.prepare('SELECT logo FROM shops WHERE id = ?').get(mm[1]);
+    if (!sh) return send(res, 404, { error: 'Supermarkt nicht gefunden' });
+    if (m === 'DELETE') { rmImage(sh.logo); db.prepare('UPDATE shops SET logo = NULL WHERE id = ?').run(mm[1]); changed(); return send(res, 200, { ok: true }); }
+    let file; try { file = await imageFromRequest(req, 'logo-' + mm[1]); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
+    rmImage(sh.logo); db.prepare('UPDATE shops SET logo = ? WHERE id = ?').run(file, mm[1]);
+    changed(); return send(res, 200, { logo: file });
+  }
+  // Preis je Produkt und Supermarkt
+  if ((mm = p.match(/^\/api\/prices\/(\d+)\/([a-z0-9-]+)(\/photo)?$/))) {
+    const id = +mm[1], shop = mm[2];
+    if (!db.prepare('SELECT id FROM items WHERE id = ?').get(id) || !db.prepare('SELECT id FROM shops WHERE id = ?').get(shop)) return send(res, 404, { error: 'Nicht gefunden' });
+    db.prepare('INSERT OR IGNORE INTO prices (item_id, shop) VALUES (?, ?)').run(id, shop);
+    const row = db.prepare('SELECT * FROM prices WHERE item_id = ? AND shop = ?').get(id, shop);
+    if (mm[3]) {
+      if (m === 'DELETE') { rmImage(row.photo); db.prepare('UPDATE prices SET photo = NULL WHERE item_id = ? AND shop = ?').run(id, shop); }
+      else {
+        let file; try { file = await imageFromRequest(req, `${id}-${shop}`); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
+        rmImage(row.photo); db.prepare('UPDATE prices SET photo = ? WHERE item_id = ? AND shop = ?').run(file, id, shop);
+      }
+      changed(); return send(res, 200, { ok: true });
+    }
+    if (m === 'PUT') {
+      const b = await readJson(req);
+      const price = b.price === '' || b.price === null || b.price === undefined ? null : Number(String(b.price).replace(',', '.'));
+      if (price !== null && !(price >= 0 && price < 10000)) return send(res, 400, { error: 'Ungültiger Preis' });
+      db.prepare("UPDATE prices SET price = ?, product = ?, source = 'manuell', updated_at = CURRENT_TIMESTAMP WHERE item_id = ? AND shop = ?")
+        .run(price, b.product ? String(b.product).slice(0, 80) : null, id, shop);
+      changed(); return send(res, 200, { ok: true });
     }
   }
 

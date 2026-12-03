@@ -169,3 +169,48 @@ button { font: inherit; color: inherit; cursor: pointer; }
   @keyframes up { from { opacity: .4; } }
   .toast { left: 50%; right: auto; transform: translateX(-50%); width: 420px; }
 }
+
+/* ---------- 0.4: Supermarkt & Preisberechnung ---------- */
+.list-head { flex-wrap: wrap; gap: 8px; }
+.tools { align-items: center; flex-wrap: wrap; }
+.price-btn { border: 0; border-radius: 10px; padding: 5px 12px; background: #c9a227; color: #fff; display: flex; flex-direction: column;
+  align-items: flex-start; line-height: 1.15; font-size: 13px; box-shadow: 0 1px 0 rgba(0,0,0,.08); }
+.price-btn span { font-size: 10.5px; opacity: .9; text-transform: uppercase; letter-spacing: .04em; }
+.price-btn.open { background: #a8851a; }
+.price-panel { background: var(--surface); border-radius: 14px; padding: 12px; margin: 4px 0 12px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  border-top: 4px solid #c9a227; }
+.pp-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px; }
+.chip { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pp-row { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 12px; padding: 8px; border-radius: 12px; cursor: pointer; }
+.pp-row + .pp-row { margin-top: 4px; }
+.pp-row:hover { background: var(--bg); }
+.pp-row.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 2px var(--accent); }
+.pp-name { display: flex; flex-direction: column; } .pp-name small { color: var(--muted); font-size: 12px; }
+.pp-sum { font-weight: 700; font-size: 16px; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.badge { background: #c9a227; color: #fff; font-size: 10.5px; font-weight: 700; border-radius: 999px; padding: 2px 8px; }
+.pp-note { font-size: 12.5px; color: var(--muted); margin: 10px 4px 2px; }
+.logo-drop { width: 64px; height: 42px; border-radius: 9px; border: 2px dashed var(--line); background: #fff; display: grid; place-items: center;
+  overflow: hidden; cursor: pointer; color: #888; text-align: center; line-height: 1.1; }
+.logo-drop small { font-size: 9.5px; padding: 0 3px; }
+.logo-drop img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.logo-drop:has(img) { border-style: solid; border-color: transparent; }
+.logo-drop.small { width: 46px; height: 30px; margin-right: 4px; }
+.shop-badge { border: 0; background: #fff; border-radius: 9px; height: 34px; min-width: 34px; padding: 3px 8px; display: grid; place-items: center;
+  box-shadow: 0 1px 4px rgba(0,0,0,.15); color: #333; font-size: 13px; }
+.shop-badge img { height: 28px; max-width: 90px; object-fit: contain; }
+.tile .pr { position: absolute; left: 5px; top: 5px; font-size: 10.5px; font-weight: 700; background: rgba(0,0,0,.22); border-radius: 6px; padding: 1px 5px; }
+.rowitem .rp { margin-left: auto; font-weight: 700; font-size: 14px; padding-right: 4px; }
+.price-edit { display: flex; flex-direction: column; gap: 6px; }
+.pe-row { display: grid; grid-template-columns: 58px 72px 1fr 42px; gap: 6px; align-items: center; }
+.pe-row input { min-width: 0; }
+.pe-shop { font-size: 12.5px; font-weight: 600; display: grid; place-items: center; height: 38px; background: #fff; border-radius: 8px; color: #333; overflow: hidden; }
+.pe-shop img { max-width: 100%; max-height: 32px; object-fit: contain; }
+.price-pic { width: 42px; height: 42px; border-radius: 9px; border: 2px dashed var(--line); background: #fff center / cover no-repeat; font-size: 18px; padding: 0; }
+.photo-big { display: block; width: 100%; padding: 16px; font-size: 17px; margin-top: 14px; background: var(--accent); color: var(--accent-ink); }
+.switch { position: relative; width: 44px; height: 26px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .2s; }
+.switch span::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; background: #fff; border-radius: 50%; transition: .2s; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(18px); }
