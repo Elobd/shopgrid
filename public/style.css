@@ -1,13 +1,13 @@
 :root {
   --accent: #4f9d8d; --accent-ink: #fff;
-  --bg: #eceeed; --surface: #ffffff; --tile: #8b9595; --tile-ink: #ffffff;
+  --bg: #eceeed; --surface: #ffffff; --tile: #d38f89; --tile-ink: #ffffff;
   --muted: #6f7979; --line: #d9dddc; --ink: #1f2424;
   --tile-size: 104px; --radius: 14px;
   --shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
   color-scheme: light;
 }
 :root[data-mode="dark"] {
-  --bg: #1e2425; --surface: #2a3233; --tile: #444f51; --tile-ink: #eef1f2;
+  --bg: #1e2425; --surface: #2a3233; --tile: #7a4c49; --tile-ink: #eef1f2;
   --muted: #9aa6ab; --line: #36434a; --ink: #eef1f2;
   --shadow: 0 1px 2px rgba(0,0,0,.3);
   color-scheme: dark;

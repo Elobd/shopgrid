@@ -60,6 +60,15 @@ if (!db.prepare("SELECT value FROM meta WHERE key='icons_v2'").get()) {
   db.prepare("INSERT INTO meta (key, value) VALUES ('icons_v2', '1')").run();
 }
 
+// v3: eigene Obst-/Gemüse-Icons statt Apfel/Karotte für alles
+if (!db.prepare("SELECT value FROM meta WHERE key='icons_v3'").get()) {
+  for (const it of db.prepare("SELECT id, name FROM items WHERE icon IN ('fa:apple-whole','fa:carrot','fa:tree')").all()) {
+    const g = ICONS.guess(it.name).icon;
+    if (g.startsWith('fa:sg-')) db.prepare('UPDATE items SET icon = ? WHERE id = ?').run(g, it.id);
+  }
+  db.prepare("INSERT INTO meta (key, value) VALUES ('icons_v3', '1')").run();
+}
+
 let version = Date.now();
 const clients = new Set();
 function changed(by) {
