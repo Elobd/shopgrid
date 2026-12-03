@@ -1,0 +1,13 @@
+ShopGrid 0.3 – EINMALIGE Umstellung auf automatische Updates
+=============================================================
+
+1. Container Manager → Projekt → shopgrid → "Stoppen".
+2. File Station → docker → ShopGrid: diese ZIP hochladen
+   → Rechtsklick → "Hierher extrahieren" → "Überschreiben".
+   (Der Ordner "data" mit euren Daten bleibt erhalten.)
+3. Container Manager → Projekt → shopgrid → "Aktion" → "Erstellen".
+4. Am Handy die Seite neu laden.
+
+Ab jetzt: Die NAS prüft alle 5 Minuten, ob es eine neue Version gibt,
+spielt sie selbst ein und startet ShopGrid neu. Offene Handys laden
+die neue Version automatisch. Ihr müsst nichts mehr tun.

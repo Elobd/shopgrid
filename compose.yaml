@@ -1,0 +1,19 @@
+# ShopGrid – aktualisiert sich selbst aus GitHub (Elobd/shopgrid).
+# Der Code liegt direkt in diesem Ordner, eure Daten im Unterordner "data".
+services:
+  shopgrid:
+    image: node:22-alpine
+    container_name: shopgrid
+    working_dir: /app
+    command: ["node", "--no-warnings", "server.js"]
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./:/app
+    environment:
+      - TZ=Europe/Vienna
+      - PORT=8090
+      - DATA_DIR=/app/data
+      - UPDATE_REPO=Elobd/shopgrid
+      - UPDATE_INTERVAL_MIN=5

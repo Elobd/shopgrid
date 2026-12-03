@@ -1,0 +1,421 @@
+// ShopGrid – App
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+const THEMES = { Grün: '#4f9d8d', Mint: '#69b0a2', Tanne: '#2f7a64', Ozean: '#2c6fbb', Koralle: '#e4572e', Pflaume: '#7b4fa3', Graphit: '#4a5258' };
+const USER_COLORS = ['#e4572e', '#2c6fbb', '#3f8f6b', '#7b4fa3', '#e08a1e', '#c2417a'];
+
+let S = store.get('sg_state', null) || { items: [], list: [], recent: [], users: [], categories: [], version: 0 };
+let prefs = Object.assign({ view: 'icon', layout: 'grid', theme: 'Grün', mode: 'system', tile: 'm', collapsed: {} }, store.get('sg_prefs', {}));
+if (!THEMES[prefs.theme]) prefs.theme = 'Grün';
+let me = store.get('sg_user', null);
+let outbox = store.get('sg_outbox', []);
+let tab = 'list', query = '', loadedBuild = null;
+
+// ---------- Netzwerk ----------
+async function req(method, url, body, raw) {
+  const opt = { method, headers: {} };
+  if (raw) { opt.body = raw; opt.headers['Content-Type'] = raw.type || 'image/jpeg'; }
+  else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+  const r = await fetch(url, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
+  return j;
+}
+// Schreibaktionen: sofort lokal, sonst in Warteschlange (offline im Supermarkt)
+async function send(method, url, body) {
+  try { const j = await req(method, url, body); setOffline(false); return j; }
+  catch (e) {
+    if (e.status) { toast(e.message); throw e; }
+    outbox.push({ method, url, body }); store.set('sg_outbox', outbox); setOffline(true);
+  }
+}
+async function flush() {
+  while (outbox.length) {
+    const op = outbox[0];
+    try { await req(op.method, op.url, op.body); } catch (e) { if (!e.status) return setOffline(true); }
+    outbox.shift(); store.set('sg_outbox', outbox);
+  }
+  setOffline(false);
+}
+async function refresh() {
+  try {
+    await flush();
+    const fresh = await req('GET', '/api/state');
+    if (loadedBuild && fresh.build && fresh.build !== loadedBuild && $('#sheetWrap').hidden) return location.reload(); // neue Version → automatisch neu laden
+    loadedBuild = loadedBuild || fresh.build;
+    S = fresh; store.set('sg_state', S); setOffline(false);
+    if (me && !S.users.find(u => u.id === me.id)) me = null;
+    render();
+    if (!me) userSheet(true);
+  } catch { setOffline(true); }
+}
+function setOffline(v) { $('#offline').hidden = !v; }
+function live() {
+  let es;
+  const open = () => {
+    es = new EventSource('/api/events');
+    es.onmessage = ev => { const d = JSON.parse(ev.data); if (d.version !== S.version) refresh(); };
+    es.onerror = () => { setOffline(true); es.close(); setTimeout(open, 4000); };
+    es.onopen = () => refresh();
+  };
+  open();
+  window.addEventListener('online', refresh);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+}
+
+// ---------- Hilfen ----------
+const itemById = id => S.items.find(i => i.id === id);
+const onList = id => S.list.find(l => l.item_id === id);
+const userById = id => S.users.find(u => u.id === id);
+const initial = n => (n || '?').trim().charAt(0).toUpperCase();
+function applyPrefs() {
+  const root = document.documentElement;
+  root.style.setProperty('--accent', THEMES[prefs.theme] || THEMES['Grün']);
+  const dark = prefs.mode === 'dark' || (prefs.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  root.dataset.mode = dark ? 'dark' : 'light';
+  root.dataset.tile = prefs.tile;
+  $('meta[name=theme-color]').content = THEMES[prefs.theme];
+  const m = me && userById(me.id);
+  $('#meBtn').textContent = m ? initial(m.name) : '?';
+  $('#meBtn').style.background = m ? m.color : '#555';
+}
+function savePrefs() { store.set('sg_prefs', prefs); applyPrefs(); }
+
+let toastTimer;
+function toast(text, action, fn) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(text)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
+  t.hidden = false;
+  if (action) t.querySelector('button').onclick = () => { t.hidden = true; fn(); };
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 4000);
+}
+
+// ---------- Kacheln ----------
+function iconHTML(icon) {
+  if (String(icon).startsWith('fa:')) return `<span class="fi" style="--i:url('/icons/fa/${encodeURIComponent(icon.slice(3))}.svg')"></span>`;
+  return `<span class="emo">${esc(icon)}</span>`;
+}
+const photoUrl = it => `/photos/${encodeURIComponent(it.photo)}`;
+function tileHTML(item, { on, ghost, entry } = {}) {
+  const showPic = prefs.view === 'photo' && item.photo;
+  const who = entry && entry.added_by && userById(entry.added_by);
+  return `<button class="tile${on ? ' on' : ''}${ghost ? ' ghost' : ''}${showPic ? ' has-pic' : ''}" data-id="${item.id}">
+    ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
+    <div class="nm">${esc(item.name)}</div>
+    ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
+    ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
+  </button>`;
+}
+function rowHTML(item, entry) {
+  const showPic = prefs.view === 'photo' && item.photo;
+  const who = entry && entry.added_by && userById(entry.added_by);
+  return `<button class="rowitem" data-id="${item.id}">
+    <span class="ri${showPic ? ' pic' : ''}" ${showPic ? `style="background-image:url('${photoUrl(item)}')"` : ''}>${showPic ? '' : iconHTML(item.icon)}</span>
+    <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
+    ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
+  </button>`;
+}
+const SVG_GRID = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+const SVG_ROWS = '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>';
+const SVG_ICON = '<span class="fi" style="--i:url(\'/icons/fa/apple-whole.svg\');width:16px;height:16px"></span>';
+const SVG_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>';
+function listTools() {
+  return `<div class="tools">
+    <div class="seg mini"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
+    <div class="seg mini"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
+  </div>`;
+}
+function section(key, title, count, inner, collapsible = true) {
+  const col = collapsible && prefs.collapsed[key];
+  return `<section class="section${col ? ' collapsed' : ''}" data-key="${esc(key)}">
+    <button class="section-head" ${collapsible ? 'data-collapse' : 'disabled'}><h2>${esc(title)}${collapsible ? '<span class="chev">▾</span>' : ''}</h2><span class="count">${count}</span></button>
+    ${inner}</section>`;
+}
+
+// ---------- Seiten ----------
+function render() {
+  applyPrefs();
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  const n = S.list.length;
+  $('#subtitle').textContent = tab === 'list' ? (n ? `${n} ${n === 1 ? 'Produkt' : 'Produkte'} auf der Liste` : 'Liste ist leer') : 'Einkaufsliste';
+  const main = $('#main');
+  if (tab === 'list') return renderList(main);
+  if (tab === 'settings') return renderSettings(main);
+  main.innerHTML = `<div class="page">${tab === 'recipes' ? comingCard('🍲', 'Rezepte', 'Eigene Rezepte anlegen, aus dem Internet übernehmen (Teilen → ShopGrid), Zutaten mit einem Tipp auf die Liste – Mengen werden zu Packungen zusammengerechnet. Dazu der Koch-Modus Schritt für Schritt für den Monsieur Cuisine Smart.') : comingCard('🧾', 'Belege & Preisvergleich', 'Kassenbon fotografieren → Produkte werden erkannt und euren Produkten zugeordnet. Danach: Preisvergleich Spar · Hofer · Lidl · Penny (Billa im Ausnahmefall) inklusive Aktionen und Ausgabenübersicht.')}</div>`;
+}
+function comingCard(icon, title, text) {
+  return `<div class="card coming"><div class="big">${icon}</div><div><h3>${title} – kommt als Nächstes</h3><p>${text}</p></div></div>`;
+}
+
+function renderList(main) {
+  if (!$('#addForm', main)) {
+    main.innerHTML = `<div class="search"><form id="addForm" autocomplete="off">
+      <input id="q" type="search" enterkeyhint="done" placeholder="Hinzufügen, z. B. Käse und Eier">
+      <button type="submit">+</button></form></div><div id="inner"></div>`;
+  }
+  const q = $('#q', main); if (q.value !== query) q.value = query;
+  const listItems = S.list.map(e => ({ e, it: itemById(e.item_id) })).filter(x => x.it);
+  let html = '';
+
+  if (query.trim()) {
+    const ql = query.trim().toLowerCase();
+    const hits = S.items.filter(i => i.name.toLowerCase().includes(ql)).sort((a, b) => a.name.toLowerCase().indexOf(ql) - b.name.toLowerCase().indexOf(ql)).slice(0, 30);
+    const exact = S.items.some(i => i.name.toLowerCase() === ql);
+    html += section('search', 'Suche', hits.length, `<div class="grid">${hits.map(i => tileHTML(i, { on: !!onList(i.id), entry: onList(i.id) })).join('')}
+      ${exact ? '' : `<button class="tile new" data-new="1"><div class="ico">＋</div><div class="nm">${esc(query.trim())}</div></button>`}</div>`, false);
+  } else {
+    html += `<section class="section" data-key="list"><div class="section-head list-head"><h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}</div>
+      ${!listItems.length ? `<div class="empty">Alles erledigt ✓<br>Tippe unten auf ein Produkt oder sag „Alexa, setze … auf die Einkaufsliste“.</div>`
+        : prefs.layout === 'rows' ? `<div class="rows">${listItems.map(x => rowHTML(x.it, x.e)).join('')}</div>`
+        : `<div class="grid">${listItems.map(x => tileHTML(x.it, { on: true, entry: x.e })).join('')}</div>`}</section>`;
+    const recent = S.recent.map(r => itemById(r.item_id)).filter(i => i && !onList(i.id)).slice(0, 12);
+    if (recent.length) html += section('recent', 'Zuletzt gekauft', recent.length, `<div class="grid">${recent.map(i => tileHTML(i)).join('')}</div>`);
+    for (const cat of S.categories) {
+      const items = S.items.filter(i => i.category === cat);
+      if (!items.length) continue;
+      html += section('cat:' + cat, cat, items.length, `<div class="grid">${items.map(i => tileHTML(i, { ghost: !!onList(i.id) })).join('')}</div>`);
+    }
+    const other = S.items.filter(i => !S.categories.includes(i.category));
+    if (other.length) html += section('cat:?', 'Weitere', other.length, `<div class="grid">${other.map(i => tileHTML(i, { ghost: !!onList(i.id) })).join('')}</div>`);
+  }
+  $('#inner', main).innerHTML = html;
+}
+
+function renderSettings(main) {
+  const users = S.users.map(u => `<div class="row"><div class="user-chip"><span class="dot" style="background:${u.color}">${esc(initial(u.name))}</span>${esc(u.name)}${me && me.id === u.id ? ' <small style="color:var(--muted)">(du)</small>' : ''}</div>
+    ${me && me.id === u.id ? '' : `<button class="btn" data-switch="${u.id}">Wechseln</button>`}</div>`).join('');
+  const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-pref="${key}" data-val="${v}" class="${prefs[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  main.innerHTML = `<div class="page">
+    <div class="card"><h3>Farbschema</h3><div class="swatches">${Object.entries(THEMES).map(([n, c]) => `<button class="swatch${prefs.theme === n ? ' on' : ''}" style="background:${c}" data-theme="${n}" title="${n}"></button>`).join('')}</div></div>
+    <div class="card"><h3>Darstellung</h3>
+      <div class="row"><span>Hell / Dunkel</span>${seg('mode', [['system', 'Auto'], ['light', 'Hell'], ['dark', 'Dunkel']])}</div>
+      <div class="row"><span>Kachelgröße</span>${seg('tile', [['s', 'S'], ['m', 'M'], ['l', 'L']])}</div>
+      <div class="row"><span>Produkte zeigen als</span>${seg('view', [['icon', 'Icons'], ['photo', 'Fotos']])}</div>
+    </div>
+    <div class="card"><h3>Personen</h3>${users || '<p>Noch niemand angelegt.</p>'}
+      <div class="row"><span>Meine Farbe</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
+      <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.3 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+  </div>`;
+}
+
+// ---------- Detail-Sheet ----------
+function openSheet(html) {
+  $('#sheetWrap').dataset.force = '';
+  $('#sheet').innerHTML = `<div class="grab" title="Schließen"></div>${html}`;
+  $('#sheetWrap').hidden = false;
+  $('#sheet .grab').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
+}
+function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; sheetItem = null; }
+
+function itemSheet(id) {
+  const it = itemById(id); if (!it) return;
+  const e = onList(id);
+  const who = e && userById(e.added_by);
+  const when = e && e.added_at ? new Date(e.added_at.replace(' ', 'T') + 'Z').toLocaleString('de-AT', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  openSheet(`
+    <div class="hero"><div class="big${it.photo ? ' pic' : ''}" style="${it.photo ? `background-image:url('${photoUrl(it)}')` : ''}">${it.photo ? '' : iconHTML(it.icon)}</div>
+      <div><h2>${esc(it.name)}</h2><div class="meta">${esc(it.category)}${e ? ` · auf der Liste${who ? ` · von ${esc(who.name)}` : ''}${when ? ` · ${when}` : ''}` : ''}</div></div></div>
+    ${e ? `<label class="field"><span>Menge / Notiz</span><input id="fSpec" value="${esc(e.spec || '')}" placeholder="z. B. 2 Packungen, die große"></label>` : ''}
+    <label class="field"><span>Name</span><input id="fName" value="${esc(it.name)}"></label>
+    <label class="field"><span>Kategorie</span><select id="fCat">${S.categories.map(c => `<option${c === it.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <label class="field"><span>Packungsgröße (für die spätere Mengenberechnung)</span><input id="fPack" value="${esc(it.pack_size || '')}" placeholder="z. B. 500 g, 1 l, 10 Stk."></label>
+    <div class="field"><span>Foto</span><div class="dropzone" tabindex="0">Bild aus dem Browser hierher ziehen<br><small>oder kopieren und hier mit Strg+V einfügen · am Handy: 📷-Taste</small></div></div>
+    <div class="field"><span>Icon</span><div class="icon-picks">${(S.icons || []).map(n => `<button type="button" data-icon="fa:${n}" class="${it.icon === 'fa:' + n ? 'on' : ''}">${iconHTML('fa:' + n)}</button>`).join('')}</div></div>
+    <div class="actions">
+      <button class="btn" data-photo>📷 ${it.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}</button>
+      ${it.photo ? '<button class="btn" data-delphoto>Foto entfernen</button>' : '<span></span>'}
+      <button class="btn primary wide" data-save>${e ? 'Speichern' : 'Speichern & auf die Liste'}</button>
+      ${e ? '<button class="btn wide" data-check>✓ Abhaken (gekauft)</button>' : ''}
+      <button class="btn danger wide" data-delitem>Produkt aus dem Sortiment löschen</button>
+    </div>`);
+  const sh = $('#sheet');
+  let chosenIcon = it.icon;
+  sh.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => { chosenIcon = b.dataset.icon; sh.querySelectorAll('[data-icon]').forEach(x => x.classList.toggle('on', x === b)); });
+  sheetItem = id;
+  sh.querySelector('[data-photo]').onclick = () => pickPhoto(id);
+  const dp = sh.querySelector('[data-delphoto]');
+  if (dp) dp.onclick = async () => { await send('DELETE', `/api/items/${id}/photo`); closeSheet(); refresh(); };
+  sh.querySelector('[data-save]').onclick = async () => {
+    try {
+      await send('PATCH', `/api/items/${id}`, { name: $('#fName').value.trim() || it.name, category: $('#fCat').value, icon: chosenIcon, pack_size: $('#fPack').value.trim() });
+      if (e) await send('PATCH', `/api/list/${id}`, { spec: $('#fSpec').value.trim() });
+      else await send('POST', '/api/list', { item_id: id, user_id: me?.id });
+      closeSheet(); refresh();
+    } catch {}
+  };
+  const ck = sh.querySelector('[data-check]');
+  if (ck) ck.onclick = () => { closeSheet(); checkOff(id); };
+  sh.querySelector('[data-delitem]').onclick = async () => {
+    if (!confirm(`„${it.name}“ wirklich aus dem Sortiment löschen?`)) return;
+    await send('DELETE', `/api/items/${id}`); closeSheet(); refresh();
+  };
+}
+
+function userSheet(force) {
+  openSheet(`<h2>${force ? 'Willkommen bei ShopGrid 👋' : 'Person hinzufügen'}</h2>
+    <p class="meta">${force ? 'Wer benutzt dieses Handy? So sieht man später, wer was auf die Liste gesetzt hat.' : ''}</p>
+    ${force && S.users.length ? `<div style="margin:12px 0">${S.users.map(u => `<button class="btn block" style="margin-bottom:6px;text-align:left" data-pick="${u.id}"><span class="user-chip"><span class="dot" style="background:${u.color}">${esc(initial(u.name))}</span>${esc(u.name)}</span></button>`).join('')}</div><p class="meta">… oder neu anlegen:</p>` : ''}
+    <label class="field"><span>Name</span><input id="uName" placeholder="z. B. Mario"></label>
+    <div class="swatches" style="margin:6px 0 14px">${USER_COLORS.map((c, i) => `<button class="swatch${i === S.users.length % USER_COLORS.length ? ' on' : ''}" style="background:${c}" data-c="${c}"></button>`).join('')}</div>
+    <button class="btn primary block" data-create>Anlegen</button>`);
+  const sh = $('#sheet');
+  let color = USER_COLORS[S.users.length % USER_COLORS.length];
+  sh.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; sh.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === b)); });
+  sh.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { me = { id: +b.dataset.pick }; store.set('sg_user', me); closeSheet(); render(); });
+  sh.querySelector('[data-create]').onclick = async () => {
+    const name = $('#uName').value.trim(); if (!name) return $('#uName').focus();
+    try {
+      const u = await req('POST', '/api/users', { name, color });
+      if (force || !me) { me = { id: u.id }; store.set('sg_user', me); }
+      closeSheet(); refresh();
+    } catch { toast('Keine Verbindung zur NAS'); }
+  };
+  $('#sheetWrap').dataset.force = force ? '1' : '';
+}
+
+// ---------- Aktionen ----------
+async function addItem(id) {
+  if (onList(id)) return;
+  S.list.push({ item_id: id, spec: null, added_by: me?.id, added_at: new Date().toISOString().slice(0, 19).replace('T', ' ') });
+  render();
+  await send('POST', '/api/list', { item_id: id, user_id: me?.id });
+}
+async function checkOff(id) {
+  const e = onList(id); if (!e) return;
+  const it = itemById(id);
+  S.list = S.list.filter(x => x.item_id !== id);
+  S.recent = [{ item_id: id }, ...S.recent.filter(r => r.item_id !== id)];
+  render();
+  await send('DELETE', `/api/list/${id}?user=${me?.id || ''}`);
+  toast(`${it ? it.name : 'Produkt'} abgehakt`, 'Rückgängig', async () => {
+    S.list.push(e); render();
+    await send('POST', '/api/list', { item_id: id, spec: e.spec, user_id: e.added_by });
+  });
+}
+async function addText(text) {
+  text = text.trim(); if (!text) return;
+  query = ''; render();
+  try {
+    const r = await req('POST', '/api/add', { text, user_id: me?.id });
+    if (r.added?.length > 1) toast(`${r.added.length} Produkte hinzugefügt: ${r.added.map(a => a.name).join(', ')}`);
+    refresh();
+  } catch (e) {
+    if (e.status) return toast(e.message);
+    outbox.push({ method: 'POST', url: '/api/add', body: { text, user_id: me?.id } }); store.set('sg_outbox', outbox);
+    setOffline(true); toast('Offline gespeichert – wird übertragen, sobald die NAS erreichbar ist');
+  }
+}
+
+// Foto: auf max. 900 px verkleinern, dann hochladen
+let photoTarget = null, sheetItem = null;
+function pickPhoto(id) { photoTarget = id; $('#photoInput').value = ''; $('#photoInput').click(); }
+async function uploadImageFile(id, f) {
+  const bmp = await createImageBitmap(f);
+  const scale = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  await req('POST', `/api/items/${id}/photo`, undefined, blob);
+}
+function photoDone() {
+  closeSheet(); refresh();
+  toast(prefs.view === 'photo' ? 'Foto gespeichert' : 'Foto gespeichert – zum Anzeigen in der Liste auf „Fotos“ umschalten');
+}
+$('#photoInput').addEventListener('change', async ev => {
+  const f = ev.target.files[0]; if (!f || !photoTarget) return;
+  try { await uploadImageFile(photoTarget, f); photoDone(); } catch { toast('Foto konnte nicht gespeichert werden'); }
+});
+// Bild aus dem Browser: Datei, data:-Bild oder Bildadresse
+async function imageFromTransfer(id, dt) {
+  const file = [...(dt.files || [])].find(f => f.type.startsWith('image/'));
+  if (file) return uploadImageFile(id, file);
+  const items = [...(dt.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'));
+  if (items.length) return uploadImageFile(id, items[0].getAsFile());
+  let src = '';
+  const html = dt.getData && dt.getData('text/html');
+  if (html) { const m = html.match(/<img[^>]+src=["']([^"']+)["']/i); if (m) src = m[1].replace(/&amp;/g, '&'); }
+  if (!src) src = ((dt.getData && (dt.getData('text/uri-list') || dt.getData('text/plain'))) || '').split('\n').find(l => /^(https?:|data:image)/i.test(l.trim())) || '';
+  src = src.trim();
+  if (!src) throw new Error('Kein Bild gefunden');
+  if (src.startsWith('data:image')) return uploadImageFile(id, await (await fetch(src)).blob());
+  await req('PUT', `/api/items/${id}/photo`, { url: src });
+}
+async function handleImageDrop(id, dt) {
+  toast('Bild wird geladen …');
+  try { await imageFromTransfer(id, dt); photoDone(); }
+  catch (e) { toast(e.message && e.status ? e.message + ' – Tipp: Bild zuerst groß öffnen, dann ziehen' : 'Kein Bild erkannt – Tipp: Bild zuerst groß öffnen, dann ziehen'); }
+}
+document.addEventListener('dragover', ev => {
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone');
+  if (!t) return;
+  ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy';
+  document.querySelectorAll('.drop').forEach(x => x !== t && x.classList.remove('drop'));
+  t.classList.add('drop');
+});
+document.addEventListener('dragleave', ev => { const t = ev.target.closest && ev.target.closest('.drop'); if (t && !t.contains(ev.relatedTarget)) t.classList.remove('drop'); });
+document.addEventListener('drop', ev => {
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone');
+  if (!t) return;
+  ev.preventDefault(); t.classList.remove('drop');
+  const id = t.classList.contains('dropzone') ? sheetItem : +t.dataset.id;
+  if (id) handleImageDrop(id, ev.dataTransfer);
+});
+document.addEventListener('paste', ev => {
+  if ($('#sheetWrap').hidden || !sheetItem || !$('#sheet .dropzone')) return;
+  if (ev.target.matches && ev.target.matches('input') && !(ev.clipboardData.files || []).length) return;
+  ev.preventDefault(); handleImageDrop(sheetItem, ev.clipboardData);
+});
+
+// ---------- Ereignisse ----------
+let pressTimer = null, longPressed = false;
+const main = $('#main');
+main.addEventListener('pointerdown', ev => {
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id]'); if (!t) return;
+  longPressed = false;
+  pressTimer = setTimeout(() => { longPressed = true; if (navigator.vibrate) navigator.vibrate(15); itemSheet(+t.dataset.id); }, 480);
+});
+['pointerup', 'pointerleave', 'pointercancel', 'scroll'].forEach(n => main.addEventListener(n, () => clearTimeout(pressTimer), true));
+main.addEventListener('contextmenu', ev => {
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id]'); if (!t) return;
+  ev.preventDefault();
+  if (ev.pointerType !== 'touch' && !longPressed) { clearTimeout(pressTimer); longPressed = true; itemSheet(+t.dataset.id); }
+});
+main.addEventListener('click', ev => {
+  const t = ev.target.closest('.tile, .rowitem');
+  if (t) {
+    if (longPressed) { longPressed = false; return; }
+    if (t.dataset.new) return addText(query);
+    const id = +t.dataset.id;
+    if (query) { addItem(id); query = ''; render(); return; }
+    return onList(id) ? checkOff(id) : addItem(id);
+  }
+  const h = ev.target.closest('[data-collapse]');
+  if (h) { const key = h.parentElement.dataset.key; prefs.collapsed[key] = !prefs.collapsed[key]; savePrefs(); h.parentElement.classList.toggle('collapsed'); return; }
+  const th = ev.target.closest('[data-theme]'); if (th) { prefs.theme = th.dataset.theme; savePrefs(); return render(); }
+  const pr = ev.target.closest('[data-pref]'); if (pr) { prefs[pr.dataset.pref] = pr.dataset.val; savePrefs(); return render(); }
+  const sw = ev.target.closest('[data-switch]'); if (sw) { me = { id: +sw.dataset.switch }; store.set('sg_user', me); return render(); }
+  const uc = ev.target.closest('[data-ucolor]'); if (uc && me) { send('PATCH', `/api/users/${me.id}`, { color: uc.dataset.ucolor }).then(refresh); return; }
+  if (ev.target.closest('[data-adduser]')) return userSheet(false);
+});
+main.addEventListener('input', ev => {
+  if (ev.target.id === 'q') { query = ev.target.value; renderList(main); }
+});
+main.addEventListener('submit', ev => {
+  if (ev.target.id === 'addForm') { ev.preventDefault(); addText($('#q').value); }
+});
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; query = ''; render(); scrollTo(0, 0); });
+$('#meBtn').onclick = () => { tab = 'settings'; render(); };
+$('.sheet-backdrop').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+render();
+live();
