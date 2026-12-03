@@ -9,6 +9,7 @@ const { parseSpoken } = require('./lib/parse');
 const { SEED, CATEGORIES } = require('./lib/seed');
 const ICONS = require('./lib/icons');
 const updater = require('./lib/updater');
+const PRICES = require('./lib/prices');
 const BUILD = updater.current().slice(0, 7) || 'lokal';
 
 const PORT = Number(process.env.PORT || 8090);
@@ -54,7 +55,12 @@ CREATE TABLE IF NOT EXISTS prices (
 `);
 {
   const ins = db.prepare('INSERT OR IGNORE INTO shops (id, name, active, sort) VALUES (?, ?, ?, ?)');
-  [['hofer', 'Hofer', 1], ['lidl', 'Lidl', 1], ['spar', 'Spar', 1], ['penny', 'Penny', 1], ['billa', 'Billa', 0]].forEach(([id, n, a], i) => ins.run(id, n, a, i));
+  [['hofer', 'Hofer', 1], ['lidl', 'Lidl', 1], ['spar', 'Spar', 1], ['penny', 'Penny', 1], ['billa', 'Billa', 1], ['billa-plus', 'Billa Plus', 1]].forEach(([id, n, a], i) => ins.run(id, n, a, i));
+  if (!db.prepare("SELECT value FROM meta WHERE key='shops_v2'").get()) {
+    db.prepare("UPDATE shops SET active = 1 WHERE id = 'billa'").run();
+    db.prepare("INSERT INTO meta (key, value) VALUES ('shops_v2', '1')").run();
+  }
+  try { db.exec('ALTER TABLE prices ADD COLUMN url TEXT'); } catch {}
 }
 db.exec('PRAGMA foreign_keys = ON');
 
@@ -114,7 +120,8 @@ function state() {
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),
     recent: db.prepare('SELECT item_id, bought_by, bought_at FROM recent ORDER BY bought_at DESC LIMIT 24').all(),
     shops: db.prepare('SELECT id, name, active, logo FROM shops ORDER BY sort').all(),
-    prices: db.prepare('SELECT item_id, shop, price, product, photo, promo_price, promo_until FROM prices').all(),
+    prices: db.prepare('SELECT item_id, shop, price, product, photo, promo_price, promo_until, source, url FROM prices').all(),
+    price_status: (({ loaded_at, date, counts, error, loading }) => ({ loaded_at, date, counts, error, loading }))(PRICES.status()),
   };
 }
 
@@ -178,6 +185,24 @@ async function imageFromRequest(req, prefix) {
   return saveImage(buf, type, prefix);
 }
 
+// Automatische Preise für alles auf der Liste (eigene Eingaben haben Vorrang)
+function autoPrices(itemIds) {
+  if (!PRICES.hasData()) return;
+  const ids = itemIds || db.prepare('SELECT item_id FROM list').all().map(r => r.item_id);
+  const shops = db.prepare('SELECT id FROM shops WHERE active = 1').all().map(r => r.id);
+  for (const id of ids) {
+    const it = db.prepare('SELECT name FROM items WHERE id = ?').get(id); if (!it) continue;
+    for (const shop of shops) {
+      const row = db.prepare('SELECT source, price FROM prices WHERE item_id = ? AND shop = ?').get(id, shop);
+      if (row && row.source === 'manuell' && row.price != null) continue;
+      const m = PRICES.match(it.name, shop);
+      db.prepare('INSERT OR IGNORE INTO prices (item_id, shop) VALUES (?, ?)').run(id, shop);
+      db.prepare("UPDATE prices SET price = ?, product = ?, url = ?, source = 'auto', updated_at = CURRENT_TIMESTAMP WHERE item_id = ? AND shop = ?")
+        .run(m ? m.price : null, m ? m.product : null, m ? m.url : null, id, shop);
+    }
+  }
+}
+
 // ---------- API ----------
 async function api(req, res, url) {
   const p = url.pathname, m = req.method;
@@ -220,7 +245,7 @@ async function api(req, res, url) {
       addToList(it.id, part.spec, user_id);
       added.push({ item_id: it.id, name: it.name, spec: part.spec || null });
     }
-    if (added.length) changed(user_id);
+    if (added.length) { autoPrices(added.map(a => a.item_id)); changed(user_id); }
     return send(res, 200, { added });
   }
 
@@ -241,6 +266,7 @@ async function api(req, res, url) {
           catch { return send(res, 409, { error: 'Diesen Namen gibt es schon' }); }
         }
       }
+      if (b.name !== undefined) autoPrices([id]);
       changed(); return send(res, 200, { ok: true });
     }
     if (m === 'DELETE') {
@@ -269,7 +295,7 @@ async function api(req, res, url) {
     const { item_id, spec, user_id } = await readJson(req);
     if (!db.prepare('SELECT id FROM items WHERE id = ?').get(+item_id)) return send(res, 404, { error: 'Produkt nicht gefunden' });
     addToList(+item_id, spec, user_id);
-    changed(user_id); return send(res, 200, { ok: true });
+    autoPrices([+item_id]); changed(user_id); return send(res, 200, { ok: true });
   }
   if ((mm = p.match(/^\/api\/list\/(\d+)$/))) {
     const id = +mm[1];
@@ -292,7 +318,7 @@ async function api(req, res, url) {
   // Supermärkte
   if ((mm = p.match(/^\/api\/shops\/([a-z0-9-]+)$/)) && m === 'PATCH') {
     const b = await readJson(req);
-    if (b.active !== undefined) db.prepare('UPDATE shops SET active = ? WHERE id = ?').run(b.active ? 1 : 0, mm[1]);
+    if (b.active !== undefined) { db.prepare('UPDATE shops SET active = ? WHERE id = ?').run(b.active ? 1 : 0, mm[1]); if (b.active) autoPrices(); }
     if (b.name) db.prepare('UPDATE shops SET name = ? WHERE id = ?').run(String(b.name).slice(0, 30), mm[1]);
     changed(); return send(res, 200, { ok: true });
   }
@@ -322,8 +348,9 @@ async function api(req, res, url) {
       const b = await readJson(req);
       const price = b.price === '' || b.price === null || b.price === undefined ? null : Number(String(b.price).replace(',', '.'));
       if (price !== null && !(price >= 0 && price < 10000)) return send(res, 400, { error: 'Ungültiger Preis' });
-      db.prepare("UPDATE prices SET price = ?, product = ?, source = 'manuell', updated_at = CURRENT_TIMESTAMP WHERE item_id = ? AND shop = ?")
-        .run(price, b.product ? String(b.product).slice(0, 80) : null, id, shop);
+      db.prepare("UPDATE prices SET price = ?, product = ?, source = ?, updated_at = CURRENT_TIMESTAMP WHERE item_id = ? AND shop = ?")
+        .run(price, b.product ? String(b.product).slice(0, 80) : null, price == null ? 'auto' : 'manuell', id, shop);
+      if (price == null) autoPrices([id]);
       changed(); return send(res, 200, { ok: true });
     }
   }
@@ -364,3 +391,4 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(PORT, () => console.log(`ShopGrid (${BUILD}) läuft auf Port ${PORT}`));
 updater.start();
+PRICES.start(() => { autoPrices(); changed(); });

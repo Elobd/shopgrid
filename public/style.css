@@ -214,3 +214,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .switch span::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; background: #fff; border-radius: 50%; transition: .2s; }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(18px); }
+/* 0.5 */
+.price-btn b { white-space: nowrap; }
+.logo-drop { padding: 3px; box-sizing: border-box; }
+.logo-drop img, .pe-shop img, .shop-badge img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.shop-badge { width: 76px; }
+.pe-shop { padding: 3px; box-sizing: border-box; }
+.pp-head { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; padding: 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.pp-sum { font-size: 18px; }
+.pe-prod.auto { color: var(--muted); font-style: italic; }
+.muted { color: var(--muted); font-weight: 400; }

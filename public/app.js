@@ -176,10 +176,22 @@ const SVG_ICON = '<span class="fi" style="--i:url(\'/icons/fa/apple-whole.svg\')
 const SVG_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>';
 function listTools() {
   return `<div class="tools">
-    <button class="price-btn${pricePanel ? ' open' : ''}" data-pricepanel><span>Supermarkt</span><b>Preisberechnung</b></button>
+    ${priceBtnHTML()}
     <div class="seg mini"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
     <div class="seg mini"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
   </div>`;
+}
+function priceBtnHTML() {
+  const sh = selectedShop(), t = sh && shopTotals().rows.find(r => r.shop.id === sh.id);
+  return `<button class="price-btn${pricePanel ? ' open' : ''}" data-pricepanel>
+    <span>Supermarkt · Preisberechnung</span><b>${t && t.n ? `${esc(sh.name)} · ${eur(t.sum)}` : 'Preise berechnen'} ▾</b></button>`;
+}
+function priceStatusHTML() {
+  const st = S.price_status || {};
+  if (st.loading && !st.loaded_at) return 'Preise werden gerade aus dem Internet geladen …';
+  if (!st.loaded_at) return 'Die NAS lädt die aktuellen Preise kurz nach dem Start automatisch.';
+  const d = st.date ? new Date(st.date.slice(0, 4) + '-' + st.date.slice(4, 6) + '-' + st.date.slice(6, 8)).toLocaleDateString('de-AT') : '';
+  return `Preise automatisch aus dem Internet (heisse-preise.io)${d ? `, Stand ${d}` : ''}. Verglichen wird je Produkt die günstigste passende Packung. Lidl und Penny veröffentlichen dort nur Aktionsware – fehlende Preise kannst du beim Produkt selbst eintragen (lange drücken).${st.error ? `<br><b>Nicht alles erreichbar:</b> ${esc(st.error)}` : ''}`;
 }
 function pricePanelHTML() {
   const { rows, best, maxN } = shopTotals();
@@ -188,12 +200,13 @@ function pricePanelHTML() {
   return `<div class="price-panel">
     <div class="pp-top"><b>Preise für ${n} ${n === 1 ? 'Produkt' : 'Produkte'} auf der Liste</b>
       <button class="chip${!prefs.shop ? ' on' : ''}" data-pickshop="">Automatisch den günstigsten</button></div>
+    <div class="pp-head"><span></span><span>Supermarkt</span><span>Gesamtpreis</span></div>
     ${rows.map(r => `<div class="pp-row${sel && sel.id === r.shop.id ? ' sel' : ''}" data-pickshop="${r.shop.id}">
       <div class="logo-drop" data-shop="${r.shop.id}" title="Logo hierher ziehen oder antippen">${r.shop.logo ? `<img src="${logoUrl(r.shop)}" alt="">` : '<small>Logo hierher ziehen</small>'}</div>
-      <div class="pp-name"><b>${esc(r.shop.name)}</b><small>${r.n} von ${n} mit Preis${r.n < n && r.n ? ' · Rest fehlt noch' : ''}</small></div>
+      <div class="pp-name"><b>${esc(r.shop.name)}</b><small>${r.n} von ${n} Produkten gefunden</small></div>
       <div class="pp-sum">${r.n ? eur(r.sum) : '–'}${best === r.shop.id && maxN ? '<span class="badge">günstigster</span>' : ''}</div>
     </div>`).join('')}
-    <p class="pp-note">Tippe auf einen Supermarkt, um ihn auszuwählen: Dann zeigt die Liste dessen Preise und – in der Fotoansicht – dessen Packungen. Preise und Packungsfotos trägst du beim Produkt ein (lange drücken). Automatische Preise inklusive Aktionen der nächsten 3 Tage kommen im nächsten Schritt.</p>
+    <p class="pp-note">${priceStatusHTML()}</p>
   </div>`;
 }
 function section(key, title, count, inner, collapsible = true) {
@@ -271,7 +284,7 @@ function renderSettings(main) {
     <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
-    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.4 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.5 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
 
@@ -296,11 +309,11 @@ function itemSheet(id) {
     <label class="field"><span>Name</span><input id="fName" value="${esc(it.name)}"></label>
     <label class="field"><span>Kategorie</span><select id="fCat">${S.categories.map(c => `<option${c === it.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     <label class="field"><span>Packungsgröße (für die spätere Mengenberechnung)</span><input id="fPack" value="${esc(it.pack_size || '')}" placeholder="z. B. 500 g, 1 l, 10 Stk."></label>
-    <div class="field"><span>Preise je Supermarkt</span><div class="price-edit">
+    <div class="field"><span>Preise je Supermarkt <small class="muted">(grau = automatisch gefunden, überschreiben möglich)</small></span><div class="price-edit">
       ${activeShops().map(sh => { const pr = priceRow(it.id, sh.id) || {}; return `<div class="pe-row">
         <span class="pe-shop">${sh.logo ? `<img src="${logoUrl(sh)}" alt="${esc(sh.name)}">` : esc(sh.name)}</span>
         <input class="pe-price" data-pshop="${sh.id}" inputmode="decimal" placeholder="€" value="${pr.price != null ? String(pr.price.toFixed(2)).replace('.', ',') : ''}">
-        <input class="pe-prod" data-pprod="${sh.id}" placeholder="Produkt, z. B. Milfina Vollmilch 1 l" value="${esc(pr.product || '')}">
+        <input class="pe-prod${pr.source === 'auto' ? ' auto' : ''}" data-pprod="${sh.id}" placeholder="${pr.source === 'auto' ? 'nicht gefunden – selbst eintragen' : 'Produkt, z. B. Milfina Vollmilch 1 l'}" value="${esc(pr.product || '')}" title="${pr.source === 'auto' ? 'automatisch gefunden' : 'selbst eingetragen'}">
         <button type="button" class="price-pic" data-item="${it.id}" data-shop="${sh.id}" title="Packungsfoto (antippen oder Bild hierher ziehen)" ${pr.photo ? `style="background-image:url('/photos/${encodeURIComponent(pr.photo)}')"` : ''}>${pr.photo ? '' : '📷'}</button>
       </div>`; }).join('')}</div></div>
     <div class="field"><span>Foto</span><div class="dropzone" tabindex="0">Bild aus dem Browser hierher ziehen<br><small>oder kopieren und hier mit Strg+V einfügen · am Handy: 📷-Taste</small></div></div>
@@ -492,7 +505,7 @@ main.addEventListener('click', ev => {
   const ld = ev.target.closest('.logo-drop'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
   const ps = ev.target.closest('[data-pickshop]');
-  if (ps) { prefs.shop = ps.dataset.pickshop; savePrefs(); return render(); }
+  if (ps) { prefs.shop = ps.dataset.pickshop; pricePanel = false; savePrefs(); return render(); }
   const t = ev.target.closest('.tile, .rowitem');
   if (t) {
     if (longPressed) { longPressed = false; return; }
