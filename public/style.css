@@ -245,3 +245,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pp-head { grid-template-columns: 56px 1fr auto; }
 .logo-drop { width: 56px; height: 44px; }
 .tile .cheap { width: 26px; }
+/* 0.7.2: Mini-Logo links oben mit schmalem weißem Rahmen */
+.tile .cheap { position: absolute; left: 5px; top: 5px; width: 30px; height: 20px; padding: 0; border: 2px solid #fff; border-radius: 5px;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); overflow: hidden; }
+.tile .cheap img { inset: 0; width: 100%; height: 100%; }
+.rowitem .cheap { border: 2px solid #fff; border-radius: 5px; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.rowitem .cheap img { inset: 0; width: 100%; height: 100%; }
