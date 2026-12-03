@@ -236,3 +236,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tile .cheap img, .rowitem .cheap img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .rowitem .cheap { width: 30px; height: 18px; background: #fff; border-radius: 4px; padding: 1px; color: #333; font-size: 9px; display: grid; place-items: center; box-sizing: border-box; flex: none; }
 .dot-s { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+/* 0.7.1: Logos immer ganz sichtbar */
+.logo-drop, .pe-shop, .shop-badge, .tile .cheap, .rowitem .cheap { position: relative; overflow: hidden; }
+.logo-drop img, .pe-shop img, .shop-badge img, .tile .cheap img, .rowitem .cheap img {
+  position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); max-width: none; max-height: none; object-fit: contain; }
+.tile .cheap img, .rowitem .cheap img { inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); }
+.pp-row { grid-template-columns: 56px 1fr auto; }
+.pp-head { grid-template-columns: 56px 1fr auto; }
+.logo-drop { width: 56px; height: 44px; }
+.tile .cheap { width: 26px; }
