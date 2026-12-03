@@ -17,6 +17,24 @@ let me = store.get('sg_user', null);
 let outbox = store.get('sg_outbox', []);
 let tab = 'list', query = '', loadedBuild = null, pricePanel = false;
 
+// ---------- Diagnose (meldet Fehler an die NAS) ----------
+const dlog = (kind, data) => { try { navigator.sendBeacon ? navigator.sendBeacon('/api/clientlog', new Blob([JSON.stringify({ kind, ...data })], { type: 'application/json' }))
+  : fetch('/api/clientlog', { method: 'POST', body: JSON.stringify({ kind, ...data }) }); } catch {} };
+window.addEventListener('error', e => dlog('error', { msg: String(e.message), src: `${e.filename}:${e.lineno}:${e.colno}` }));
+window.addEventListener('unhandledrejection', e => dlog('promise', { msg: String(e.reason && (e.reason.stack || e.reason.message) || e.reason).slice(0, 400) }));
+let tapLogs = 0;
+document.addEventListener('pointerdown', e => {
+  if (tapLogs++ > 8) return;
+  const el = e.target, top = document.elementFromPoint(e.clientX, e.clientY);
+  dlog('tap', { target: `${el.tagName}.${el.className}`.slice(0, 80), top: top ? `${top.tagName}#${top.id}.${String(top.className).slice(0, 40)}` : null, sheet: !document.getElementById('sheetWrap').hidden });
+}, true);
+setTimeout(() => {
+  const c = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  dlog('load', { w: innerWidth, h: innerHeight, standalone: matchMedia('(display-mode: standalone)').matches, me: me && me.id,
+    items: S.items.length, build: S.build, center: c ? `${c.tagName}#${c.id}.${String(c.className).slice(0, 40)}` : null,
+    sheet: !document.getElementById('sheetWrap').hidden, mainLen: document.getElementById('main').innerHTML.length, outbox: outbox.length });
+}, 4000);
+
 // ---------- Netzwerk ----------
 async function req(method, url, body, raw) {
   const opt = { method, headers: {} };
