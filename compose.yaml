@@ -16,4 +16,4 @@ services:
       - PORT=8090
       - DATA_DIR=/app/data
       - UPDATE_REPO=Elobd/shopgrid
-      - UPDATE_INTERVAL_MIN=5
+      - UPDATE_INTERVAL_SEC=30
