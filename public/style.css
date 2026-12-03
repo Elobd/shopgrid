@@ -235,3 +235,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: #fff; color: #333; font-size: 9px; font-weight: 700; display: grid; place-items: center; box-sizing: border-box; }
 .tile .cheap img, .rowitem .cheap img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .rowitem .cheap { width: 30px; height: 18px; background: #fff; border-radius: 4px; padding: 1px; color: #333; font-size: 9px; display: grid; place-items: center; box-sizing: border-box; flex: none; }
+.dot-s { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }

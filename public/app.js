@@ -291,10 +291,26 @@ function renderSettings(main) {
     <div class="card"><h3>Personen</h3>${users || '<p>Noch niemand angelegt.</p>'}
       <div class="row"><span>Meine Farbe</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
       <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
+    ${alexaCardHTML()}
     <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
-    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.6 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.7 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+  </div>`;
+}
+
+function alexaCardHTML() {
+  const a = S.alexa || { state: 'aus' };
+  const when = a.last_sync ? new Date(a.last_sync).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+  const dot = { verbunden: '#3f8f6b', anmelden: '#c9a227', verbinde: '#c9a227', fehler: '#c0392b' }[a.state] || '#999';
+  return `<div class="card"><h3>Alexa</h3>
+    <div class="row"><span><span class="dot-s" style="background:${dot}"></span>${esc(a.message || 'Wird beim nächsten Update eingerichtet.')}</span></div>
+    ${a.state === 'anmelden' && a.login_url ? `<p class="meta">Einmalig mit eurem Amazon-Konto anmelden (das, auf dem euer Echo läuft). Die Anmeldeseite kommt direkt von Amazon, die NAS merkt sich nur die Anmeldung.</p>
+      <a class="btn primary block" href="${esc(a.login_url)}" target="_blank" rel="noopener">Bei Amazon anmelden</a>
+      <p class="meta" style="margin-top:6px">Klappt der Link nicht? Dann muss der Container einmal neu erstellt werden (Container Manager → shopgrid → Stoppen → Bereinigen → Erstellen).</p>` : ''}
+    ${a.state === 'verbunden' ? `<p class="meta">Sag einfach „Alexa, setze Käse und Eier auf die Einkaufsliste“ – nach spätestens 20 Sekunden ist es hier.${when ? ` Zuletzt geprüft: ${when}.` : ''}${a.last_items && a.last_items.length ? `<br>Zuletzt übernommen: ${esc(a.last_items.join(', '))}` : ''}</p>` : ''}
+    ${a.error ? `<p class="meta"><b>Fehler:</b> ${esc(a.error)}</p>` : ''}
+    <div class="actions"><button class="btn" data-alexa="reconnect">Neu verbinden</button>${a.state === 'verbunden' || a.state === 'fehler' ? '<button class="btn" data-alexa="logout">Abmelden</button>' : '<span></span>'}</div>
   </div>`;
 }
 
@@ -531,6 +547,8 @@ main.addEventListener('click', ev => {
   const sw = ev.target.closest('[data-switch]'); if (sw) { me = { id: +sw.dataset.switch }; store.set('sg_user', me); return render(); }
   const uc = ev.target.closest('[data-ucolor]'); if (uc && me) { send('PATCH', `/api/users/${me.id}`, { color: uc.dataset.ucolor }).then(refresh); return; }
   if (ev.target.closest('[data-adduser]')) return userSheet(false);
+  const ax = ev.target.closest('[data-alexa]');
+  if (ax) { if (ax.dataset.alexa === 'logout' && !confirm('Alexa wirklich abmelden?')) return; req('POST', `/api/alexa/${ax.dataset.alexa}`).then(() => setTimeout(refresh, 3500)); return toast('Einen Moment …'); }
 });
 main.addEventListener('change', ev => {
   const a = ev.target.closest('[data-shopactive]');

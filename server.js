@@ -10,6 +10,7 @@ const { SEED, CATEGORIES } = require('./lib/seed');
 const ICONS = require('./lib/icons');
 const updater = require('./lib/updater');
 const PRICES = require('./lib/prices');
+const ALEXA = require('./lib/alexa');
 const BUILD = updater.current().slice(0, 7) || 'lokal';
 
 const PORT = Number(process.env.PORT || 8090);
@@ -129,6 +130,7 @@ function state() {
     recent: db.prepare('SELECT item_id, bought_by, bought_at FROM recent ORDER BY bought_at DESC LIMIT 24').all(),
     shops: db.prepare('SELECT id, name, active, logo FROM shops ORDER BY sort').all(),
     prices: db.prepare('SELECT item_id, shop, price, product, photo, promo_price, promo_until, source, url FROM prices').all(),
+    alexa: (({ state, message, login_url, last_sync, last_items, error }) => ({ state, message, login_url, last_sync, last_items, error }))(ALEXA.status()),
     price_status: (({ loaded_at, date, counts, error, loading }) => ({ loaded_at, date, counts, error, loading }))(PRICES.status()),
   };
 }
@@ -399,6 +401,9 @@ async function api(req, res, url) {
     }
   }
 
+  if (p === '/api/alexa/reconnect' && m === 'POST') { ALEXA.connect(); setTimeout(changed, 3000); return send(res, 200, { ok: true }); }
+  if (p === '/api/alexa/logout' && m === 'POST') { ALEXA.logout(); setTimeout(changed, 3000); return send(res, 200, { ok: true }); }
+
   if (p === '/api/health') return send(res, 200, { ok: true, version });
   return send(res, 404, { error: 'Unbekannt' });
 }
@@ -436,3 +441,15 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => console.log(`ShopGrid (${BUILD}) läuft auf Port ${PORT}`));
 updater.start();
 PRICES.start(() => { autoPrices(); changed(); });
+// Alexa: gesagte Einträge wie getippte behandeln ("Käse und Eier" -> zwei Produkte)
+let alexaState = '';
+ALEXA.start(DATA, texts => {
+  const known = db.prepare('SELECT name FROM items').all().map(r => r.name);
+  const ids = [];
+  for (const text of texts) for (const part of parseSpoken(String(text), known)) {
+    const it = findOrCreateItem(part.name); if (!it) continue;
+    addToList(it.id, part.spec, null); ids.push(it.id);
+  }
+  if (ids.length) { autoPrices(ids); changed(); }
+});
+setInterval(() => { const s = ALEXA.status().state; if (s !== alexaState) { alexaState = s; changed(); } }, 3000);

@@ -1,0 +1,10 @@
+{
+  "name": "shopgrid",
+  "version": "0.7.0",
+  "private": true,
+  "description": "ShopGrid – private Einkaufsliste auf der NAS",
+  "main": "server.js",
+  "dependencies": {
+    "alexa-remote2": "^8.1.1"
+  }
+}

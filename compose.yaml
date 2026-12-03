@@ -5,10 +5,11 @@ services:
     image: node:22-alpine
     container_name: shopgrid
     working_dir: /app
-    command: ["node", "--no-warnings", "server.js"]
+    command: ["sh", "-c", "npm install --omit=dev --no-audit --no-fund --loglevel=error; exec node --no-warnings server.js"]
     restart: unless-stopped
     ports:
       - "8090:8090"
+      - "8091:8091"   # einmalige Amazon-Anmeldung für Alexa
     volumes:
       - ./:/app
     environment:
