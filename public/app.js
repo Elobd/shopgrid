@@ -634,9 +634,10 @@ document.addEventListener('click', async e => {
 });
 if (!isSecureContext && !isApp()) {
   // Diese Adresse (http/IP) kann nicht installiert werden → zur installierbaren Adresse wechseln
-  fetch(APP_URL + 'manifest.webmanifest', { mode: 'no-cors', signal: AbortSignal.timeout(6000) })
+  fetch(APP_URL + 'api/health', { signal: AbortSignal.timeout(6000) }).then(r => r.json())
+    .then(j => { if (!j.ok) throw new Error('falsche Antwort'); })
     .then(() => installBar(`<a id="goInstall" href="${APP_URL}">📲 Zum Installieren hier tippen</a>`))
-    .catch(() => dlog('install', { msg: 'https nicht erreichbar' }));
+    .catch(e => dlog('install', { msg: 'https nicht erreichbar: ' + e }));
 }
 render();
 live();

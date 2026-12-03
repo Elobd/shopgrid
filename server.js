@@ -408,13 +408,13 @@ async function api(req, res, url) {
   // Diagnose: Geräte melden Fehler/Zustand, damit sich Probleme am Handy finden lassen
   if (p === '/api/clientlog' && m === 'POST') {
     const b = await readJson(req).catch(() => ({}));
-    clientLog.push({ t: new Date().toISOString(), ip: req.socket.remoteAddress, ua: String(req.headers['user-agent'] || '').slice(0, 160), ...b });
+    clientLog.push({ t: new Date().toISOString(), ip: req.socket.remoteAddress, ua: String(req.headers['user-agent'] || '').slice(0, 160), host: req.headers.host, ...b });
     if (clientLog.length > 200) clientLog.splice(0, clientLog.length - 200);
     return send(res, 200, { ok: true });
   }
   if (p === '/api/clientlog' && m === 'GET') return send(res, 200, clientLog.slice(-60));
 
-  if (p === '/api/health') return send(res, 200, { ok: true, version });
+  if (p === '/api/health') { res.setHeader('Access-Control-Allow-Origin', '*'); return send(res, 200, { ok: true, version }); }
   return send(res, 404, { error: 'Unbekannt' });
 }
 
