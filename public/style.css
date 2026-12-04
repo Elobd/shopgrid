@@ -435,7 +435,7 @@ html, body { overscroll-behavior-y: contain; }
 
 /* 1.0 Kopf der Einkaufsliste zweizeilig: große Überschrift, darunter große Knöpfe, feine Trennlinie */
 #listHead.list-head { flex-wrap: wrap; row-gap: 10px; column-gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); box-shadow: none; }
-#listHead.list-head h2 { flex: 1 1 100%; font-size: clamp(30px, 9vw, 40px); font-weight: 800; letter-spacing: -.5px; line-height: 1.05; }
+#listHead.list-head h2 { flex: 1 1 100%; font-size: clamp(27px, 8vw, 36px); font-weight: 800; letter-spacing: -.5px; line-height: 1.05; }
 #listHead.list-head h2 .count { font-size: 17px; }
 #listHead .pshop-btn { flex: 1 1 0; min-width: 0; height: 50px; border-radius: 13px; padding: 0 10px 0 6px; gap: 6px; }
 #listHead .pshop-btn .shop-tag { font-size: 15px; padding: 7px 10px; border-radius: 9px; }
@@ -451,3 +451,12 @@ html, body { overscroll-behavior-y: contain; }
 #priceBar .price-btn { min-width: 0; }
 #priceBar .price-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #priceBar .price-btn b { flex: none; }
+
+/* aufklappbare Karten (Alexa) */
+details.card.fold > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+details.card.fold > summary::-webkit-details-marker { display: none; }
+details.card.fold > summary h3 { margin: 0; flex: 1; }
+details.card.fold .fold-st { color: var(--muted); font-size: 13.5px; display: flex; align-items: center; }
+details.card.fold .fold-chev { color: var(--muted); transition: transform .2s; }
+details.card.fold[open] .fold-chev { transform: rotate(180deg); }
+details.card.fold[open] > summary { margin-bottom: 10px; }

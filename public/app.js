@@ -503,11 +503,13 @@ function renderSettings(main) {
   </div>`;
 }
 
+const foldOpen = {};
+document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.fold) foldOpen[d.dataset.fold] = d.open; }, true);
 function alexaCardHTML() {
   const a = S.alexa || { state: 'aus' };
   const when = a.last_sync ? new Date(a.last_sync).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
   const dot = { verbunden: '#3f8f6b', anmelden: '#c9a227', verbinde: '#c9a227', fehler: '#c0392b' }[a.state] || '#999';
-  return `<div class="card"><h3>Alexa</h3>
+  return `<details class="card fold" data-fold="alexa"${a.state === 'anmelden' || foldOpen.alexa ? ' open' : ''}><summary><h3>Alexa</h3><span class="fold-st"><span class="dot-s" style="background:${dot}"></span>${esc({ verbunden: 'verbunden', anmelden: 'Anmeldung nötig', verbinde: 'verbindet …', fehler: 'Fehler' }[a.state] || 'aus')}</span><span class="fold-chev">▾</span></summary>
     <div class="row"><span><span class="dot-s" style="background:${dot}"></span>${esc(a.message || 'Wird beim nächsten Update eingerichtet.')}</span></div>
     ${a.state === 'anmelden' && a.login_url ? `<p class="meta">Einmalig mit eurem Amazon-Konto anmelden (das, auf dem euer Echo läuft). Die Anmeldeseite kommt direkt von Amazon, die NAS merkt sich nur die Anmeldung.</p>
       <a class="btn primary block" href="${esc(a.login_url)}" target="_blank" rel="noopener">Bei Amazon anmelden</a>
@@ -515,7 +517,7 @@ function alexaCardHTML() {
     ${a.state === 'verbunden' ? `<p class="meta">Sag einfach „Alexa, setze Käse und Eier auf die Einkaufsliste“ – nach spätestens 20 Sekunden ist es hier.${when ? ` Zuletzt geprüft: ${when}.` : ''}${a.last_items && a.last_items.length ? `<br>Zuletzt übernommen: ${esc(a.last_items.join(', '))}` : ''}</p>` : ''}
     ${a.error ? `<p class="meta"><b>Fehler:</b> ${esc(a.error)}</p>` : ''}
     <div class="actions"><button class="btn" data-alexa="reconnect">Neu verbinden</button>${a.state === 'verbunden' || a.state === 'fehler' ? '<button class="btn" data-alexa="logout">Abmelden</button>' : '<span></span>'}</div>
-  </div>`;
+  </details>`;
 }
 
 // ---------- Detail-Sheet ----------
