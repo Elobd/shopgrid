@@ -204,7 +204,7 @@ function tileHTML(item, { on, ghost, entry } = {}) {
     ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
     <div class="nm">${esc(item.name)}</div>
     ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
-    ${who && S.users.length > 1 ? `<span class="who" style="background-color:${who.color};${userPic(who)}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
+    ${!showPic && hasPhotos(item) ? `<span class="pic-hint" title="Fotos vorhanden">${SVG_CAM}</span>` : ''}
     ${on ? cheapHTML(item.id) : ''}
   </button>`;
 }
@@ -215,11 +215,56 @@ function rowHTML(item, entry) {
   const pic = picOf(item);
   return `<button class="rowitem" data-id="${item.id}">
     <span class="ri">${iconHTML(item.icon)}</span>
-    ${pic ? `<span class="ri pic rphoto" data-zoom="${photoUrl(item)}" style="background-image:url('${photoUrl(item)}')"></span>` : ''}
+    ${pic ? `<span class="rphoto" data-zoom="${photoUrl(item)}" title="Foto ansehen">${SVG_CAM}</span>` : ''}
     <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
     ${pt ? `<span class="rp">${pt}</span>` : ''}${cheapHTML(item.id)}
-    ${who && S.users.length > 1 ? `<span class="who" style="background-color:${who.color};${userPic(who)}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
   </button>`;
+}
+const SVG_CAM = '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+function hasPhotos(it) { return !!it.photo || (S.prices || []).some(p => p.item_id === it.id && p.photo); }
+// Supermärkte im Foto-Raster: feste Reihenfolge und Farben wie die Logos
+const GAL_SHOPS = [
+  ['hofer', 'Hofer', '#1b3f8f', '#fff', '#f6b400'],
+  ['lidl', 'Lidl', '#ffe500', '#0050aa', '#e60a14'],
+  ['spar', 'Spar', '#e2001a', '#fff', '#00843d'],
+  ['penny', 'Penny', '#cd1414', '#fff', '#cd1414'],
+  ['billa', 'Billa', '#e30613', '#ffe500', '#e30613'],
+  ['billa-plus', 'Billa Plus', '#ffe500', '#e30613', '#e30613'],
+];
+function galleryHTML(it) {
+  return `<div class="gallery">${GAL_SHOPS.map(([id, name, bg, fg, bd]) => {
+    const pr = priceRow(it.id, id), ph = pr && pr.photo, url = ph ? `/photos/${encodeURIComponent(ph)}` : '';
+    return `<div class="gal-cell">
+      <button type="button" class="gal-pic price-pic${ph ? ' has' : ''}" data-item="${it.id}" data-shop="${id}" ${ph ? `data-zoom="${url}" style="background-image:url('${url}')"` : ''} title="${ph ? 'Antippen: groß ansehen · lange drücken: ändern' : 'Antippen: Foto aufnehmen · am PC: Bild hierher ziehen'}">${ph ? '' : `${SVG_CAM}<small>kein Foto</small>`}</button>
+      <span class="shop-tag" style="background:${bg};color:${fg};box-shadow:inset 0 0 0 2px ${bd}">${name}</span>
+    </div>`; }).join('')}</div>`;
+}
+// Ja/Nein-Abfrage im App-Stil
+function askYesNo(text) {
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className = 'ask-ov';
+    ov.innerHTML = `<div class="ask"><p>${esc(text)}</p><div class="ask-btns"><button class="btn" data-no>Nein</button><button class="btn danger-solid" data-yes>Ja, löschen</button></div></div>`;
+    document.body.appendChild(ov);
+    ov.onclick = e => { const y = e.target.closest('[data-yes]'), n = e.target.closest('[data-no]') || e.target === ov; if (y || n) { ov.remove(); res(!!y); } };
+  });
+}
+function galMenu(btn) {
+  const ov = document.createElement('div'); ov.className = 'ask-ov';
+  ov.innerHTML = `<div class="ask"><p><b>Foto ${esc(GAL_SHOPS.find(g => g[0] === btn.dataset.shop)?.[1] || '')}</b></p>
+    <button class="btn block" data-a="zoom">🔍 Groß ansehen</button>
+    <button class="btn primary block" data-a="new">📷 Neues Foto aufnehmen</button>
+    <button class="btn danger-solid block" data-a="del">Foto entfernen</button>
+    <button class="btn block" data-a="x">Abbrechen</button></div>`;
+  document.body.appendChild(ov);
+  ov.onclick = async e => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a && e.target !== ov) return;
+    ov.remove();
+    if (a === 'zoom') zoomPhoto(btn);
+    if (a === 'new') pickPhoto(targetOf(btn));
+    if (a === 'del' && await askYesNo('Dieses Foto wirklich löschen?')) {
+      await send('DELETE', `/api/prices/${btn.dataset.item}/${btn.dataset.shop}/photo`); await refresh(); itemSheet(+btn.dataset.item);
+    }
+  };
 }
 const SVG_GRID = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
 const SVG_ROWS = '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>';
@@ -229,8 +274,8 @@ function listTools() {
   return `<div class="tools">
     <div class="seg mini"><button data-sortcats title="Kategorien sortieren"><svg viewBox="0 0 24 24"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button></div>
 
-    <div class="seg mini"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
-    <div class="seg mini"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
+    <div class="seg mini toggle" data-toggle="layout:grid:rows"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
+    <div class="seg mini toggle" data-toggle="view:icon:photo"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
   </div>`;
 }
 function priceBtnHTML() {
@@ -474,6 +519,7 @@ function itemSheet(id) {
     <div class="hero"><div class="big${it.photo ? ' pic' : ''}" style="${it.photo ? `background-image:url('${photoUrl(it)}')` : ''}">${it.photo ? '' : iconHTML(it.icon)}</div>
       <div><h2>${esc(it.name)}</h2><div class="meta">${esc(it.category)}${e ? ` · auf der Liste${who ? ` · von ${esc(who.name)}` : ''}${when ? ` · ${when}` : ''}` : ''}</div></div></div>
     ${e ? `<label class="field"><span>Menge / Notiz</span><input id="fSpec" value="${esc(e.spec || '')}" placeholder="z. B. 2 Packungen, die große"></label>` : ''}
+    <div class="field"><span>Fotos je Supermarkt <small class="muted">(leeres Feld antippen = Foto aufnehmen · lange drücken = ändern)</small></span>${galleryHTML(it)}</div>
     <label class="field"><span>Name</span><input id="fName" value="${esc(it.name)}"></label>
     <label class="field"><span>Kategorie</span><select id="fCat">${S.categories.map(c => `<option${c === it.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     <label class="field"><span>Packungsgröße (für die spätere Mengenberechnung)</span><input id="fPack" value="${esc(it.pack_size || '')}" placeholder="z. B. 500 g, 1 l, 10 Stk."></label>
@@ -482,13 +528,9 @@ function itemSheet(id) {
         <span class="pe-shop">${sh.logo ? `<img src="${logoUrl(sh)}" alt="${esc(sh.name)}">` : esc(sh.name)}</span>
         <input class="pe-price" data-pshop="${sh.id}" inputmode="decimal" placeholder="€" value="${pr.price != null ? String(pr.price.toFixed(2)).replace('.', ',') : ''}">
         <input class="pe-prod${pr.source === 'auto' ? ' auto' : ''}" data-pprod="${sh.id}" placeholder="${pr.source === 'auto' ? 'nicht gefunden – selbst eintragen' : 'Produkt, z. B. Milfina Vollmilch 1 l'}" value="${esc(pr.product || '')}" title="${pr.source === 'auto' ? 'automatisch gefunden' : 'selbst eingetragen'}">
-        <button type="button" class="price-pic" data-item="${it.id}" data-shop="${sh.id}" title="Packungsfoto (antippen oder Bild hierher ziehen)" ${pr.photo ? `style="background-image:url('/photos/${encodeURIComponent(pr.photo)}')"` : ''}>${pr.photo ? '' : '📷'}</button>
       </div>`; }).join('')}</div></div>
-    <div class="field"><span>Foto</span><div class="dropzone" tabindex="0">Bild aus dem Browser hierher ziehen<br><small>oder kopieren und hier mit Strg+V einfügen · am Handy: 📷-Taste</small></div></div>
     <div class="field"><span>Icon</span><div class="icon-picks">${(S.icons || []).map(n => `<button type="button" data-icon="fa:${n}" class="${it.icon === 'fa:' + n ? 'on' : ''}">${iconHTML('fa:' + n)}</button>`).join('')}</div></div>
-    <button class="btn photo-big" data-photo>📷 ${it.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}</button>
     <div class="actions">
-      ${it.photo ? '<button class="btn wide" data-delphoto>Foto entfernen</button>' : ''}
       <button class="btn primary wide" data-save>${e ? 'Speichern' : 'Speichern & auf die Liste'}</button>
       ${e ? '<button class="btn wide" data-check>✓ Abhaken (gekauft)</button>' : ''}
       <button class="btn danger-solid wide" data-delitem>Produkt aus dem Sortiment löschen</button>
@@ -497,9 +539,6 @@ function itemSheet(id) {
   let chosenIcon = it.icon;
   sh.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => { chosenIcon = b.dataset.icon; sh.querySelectorAll('[data-icon]').forEach(x => x.classList.toggle('on', x === b)); });
   sheetItem = id;
-  sh.querySelector('[data-photo]').onclick = () => pickPhoto(id);
-  const dp = sh.querySelector('[data-delphoto]');
-  if (dp) dp.onclick = async () => { await send('DELETE', `/api/items/${id}/photo`); closeSheet(); refresh(); };
   sh.querySelector('[data-save]').onclick = async () => {
     try {
       await send('PATCH', `/api/items/${id}`, { name: $('#fName').value.trim() || it.name, category: $('#fCat').value, icon: chosenIcon, pack_size: $('#fPack').value.trim() });
@@ -652,9 +691,11 @@ document.addEventListener('drop', ev => {
   if (target) handleImageDrop(target, ev.dataTransfer);
 });
 document.addEventListener('paste', ev => {
-  if ($('#sheetWrap').hidden || !sheetItem || !$('#sheet .dropzone')) return;
+  // am PC: Maus über ein Feld im Foto-Raster halten und Strg+V drücken
+  const cell = !$('#sheetWrap').hidden && $('#sheet .gal-pic:hover');
+  if (!cell) return;
   if (ev.target.matches && ev.target.matches('input') && !(ev.clipboardData.files || []).length) return;
-  ev.preventDefault(); handleImageDrop(itemTarget(sheetItem), ev.clipboardData);
+  ev.preventDefault(); handleImageDrop(targetOf(cell), ev.clipboardData);
 });
 
 // ---------- Ereignisse ----------
@@ -689,6 +730,8 @@ main.addEventListener('click', ev => {
   const h = ev.target.closest('[data-collapse]');
   if (h) { const key = h.parentElement.dataset.key; prefs.collapsed[key] = !prefs.collapsed[key]; savePrefs(); h.parentElement.classList.toggle('collapsed'); return; }
   const th = ev.target.closest('[data-theme]'); if (th) { prefs.theme = th.dataset.theme; savePrefs(); return render(); }
+  const tg = ev.target.closest('[data-toggle]');
+  if (tg) { const [k, a, b] = tg.dataset.toggle.split(':'); prefs[k] = prefs[k] === a ? b : a; savePrefs(); return render(); }
   const pr = ev.target.closest('[data-pref]'); if (pr) { prefs[pr.dataset.pref] = pr.dataset.val; savePrefs(); return render(); }
   const sw = ev.target.closest('[data-switch]'); if (sw) { me = { id: +sw.dataset.switch }; store.set('sg_user', me); return render(); }
   const uc = ev.target.closest('[data-ucolor]'); if (uc && me) { send('PATCH', `/api/users/${me.id}`, { color: uc.dataset.ucolor }).then(refresh); return; }
@@ -700,7 +743,18 @@ main.addEventListener('change', ev => {
   const a = ev.target.closest('[data-shopactive]');
   if (a) send('PATCH', `/api/shops/${a.dataset.shopactive}`, { active: a.checked }).then(refresh);
 });
-$('#sheet').addEventListener('click', ev => { const b = ev.target.closest('.price-pic'); if (b) pickPhoto(targetOf(b)); });
+let galTimer = null, galLong = false;
+$('#sheet').addEventListener('pointerdown', ev => {
+  const b = ev.target.closest('.gal-pic.has'); galLong = false; if (!b) return;
+  galTimer = setTimeout(() => { galLong = true; if (navigator.vibrate) navigator.vibrate(15); galMenu(b); }, 480);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(n => $('#sheet').addEventListener(n, () => clearTimeout(galTimer), true));
+$('#sheet').addEventListener('contextmenu', ev => { const b = ev.target.closest('.gal-pic.has'); if (b) { ev.preventDefault(); if (!galLong) { galLong = true; galMenu(b); } } });
+$('#sheet').addEventListener('click', ev => {
+  const b = ev.target.closest('.price-pic'); if (!b) return;
+  if (galLong) { galLong = false; return; }
+  if (b.dataset.zoom) zoomPhoto(b); else pickPhoto(targetOf(b));
+});
 $('#shopBadge').onclick = () => { tab = 'list'; query = ''; pricePanel = true; render(); scrollTo(0, 0); };
 main.addEventListener('input', ev => {
   if (ev.target.id === 'q') { query = ev.target.value; renderList(main); }
