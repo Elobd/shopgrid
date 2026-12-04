@@ -398,8 +398,11 @@ html, body { overscroll-behavior-y: contain; }
 :root[data-mode="light"] .section:not([data-key="list"]) > .section-head[data-collapse] { background: #e4e8e8; }
 .section-head[data-collapse] h2 { font-size: 17.5px; }
 .section.collapsed > .section-head[data-collapse] { margin-bottom: 2px; }
-.cat-tools { display: flex; justify-content: flex-end; padding: 4px 2px 0; }
+.cat-tools { display: flex; justify-content: flex-start; padding: 4px 0 0; }
 .cat-tools button { border: 0; background: none; color: var(--muted); font: 600 13.5px system-ui; padding: 8px 4px; cursor: pointer; }
 .pshop-grid button.logo[data-pshop="billa"] img { max-height: 62%; }
 .pshop-grid button.logo[data-pshop="billa-plus"] img { transform: scale(1.18); }
 .fi.ln { transform: scale(1.3); }
+
+.cat-tools button { padding-left: 2px; }
+.sheet-wrap.closing { pointer-events: none; }

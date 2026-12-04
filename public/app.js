@@ -434,13 +434,31 @@ function flipAfter(main, before) {
     const was = before.get(id); if (!was) continue;
     const gone = was.filter(w => !now.some(n => n.key === w.key));   // Platz, den das Produkt verlassen hat
     const fresh = now.filter(n => !was.some(w => w.key === n.key));  // Platz, an dem es neu auftaucht
-    if (gone.length !== 1 || fresh.length !== 1) continue;
-    const b = fresh[0].el.getBoundingClientRect(); if (!b.width) continue;
-    moves.push({ el: fresh[0].el, a: gone[0].r, b });
+    if (gone.length !== 1 || !fresh.length) continue;
+    // abgehakt: taucht in „Zuletzt gekauft“ UND in der Kategorie auf → zu „Zuletzt gekauft“ fliegen
+    const target = fresh.length === 1 ? fresh[0] : fresh.find(f => f.key === 'recent');
+    if (!target) continue;
+    const b = target.el.getBoundingClientRect();
+    if (b.width) { moves.push({ el: target.el, a: gone[0].r, b }); continue; }
+    // Bereich zugeklappt → zur Überschrift fliegen und dort verschwinden
+    const head = target.el.closest('section')?.querySelector('.section-head');
+    const hr = head && head.getBoundingClientRect(); if (!hr || !hr.width) continue;
+    const w = gone[0].r.width * .35;
+    moves.push({ el: null, a: gone[0].r, b: { left: hr.left + 24, top: hr.top + hr.height / 2 - w / 2, width: w, height: w }, src: target.el });
   }
   if (!moves.length || moves.length > 8) return; // nur bei einzelnen Änderungen, nicht beim Neuladen
   // nur die Kacheln fliegen lassen, die die Liste betreten oder verlassen haben
-  for (const { el, a, b } of moves) {
+  for (const { el, a, b, src } of moves) {
+    if (!el) { // zugeklappt: Kachel schrumpft zur Überschrift und blendet aus
+      const ghost = src.cloneNode(true);
+      Object.assign(ghost.style, { position: 'fixed', left: a.left + 'px', top: a.top + 'px', width: a.width + 'px', height: a.height + 'px', display: '',
+        margin: 0, zIndex: 25, pointerEvents: 'none', borderRadius: '12px', transformOrigin: '0 0', boxShadow: '0 8px 20px rgba(0,0,0,.35)' });
+      document.body.appendChild(ghost);
+      const k = b.width / a.width;
+      ghost.animate([{ transform: 'none', opacity: 1 }, { transform: `translate(${b.left - a.left}px, ${b.top - a.top}px) scale(${k})`, opacity: .2 }],
+        { duration: 450, easing: 'cubic-bezier(.25,.8,.25,1)' }).onfinish = () => ghost.remove();
+      continue;
+    }
     const ghost = el.cloneNode(true);
     Object.assign(ghost.style, { position: 'fixed', left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px',
       margin: 0, zIndex: 25, pointerEvents: 'none', borderRadius: '12px', boxShadow: '0 8px 20px rgba(0,0,0,.35)' });
@@ -498,25 +516,56 @@ function alexaCardHTML() {
 // ---------- Detail-Sheet ----------
 // ---------- Zurück-Geste / Zurück-Taste schließt zuerst offene Fenster ----------
 const LAYERS = '.cam, .zoom-ov, .ask-ov';
-function layerOpened() { if (!(history.state && history.state.sg)) history.pushState({ sg: 1 }, ''); }
-function anyLayer() { return !!document.querySelector(LAYERS) || !$('#sheetWrap').hidden || pshopMenu; }
-function layerClosedByUI() { setTimeout(() => { if (!anyLayer() && history.state && history.state.sg) history.back(); }, 0); }
-addEventListener('popstate', () => {
-  const top = [...document.querySelectorAll(LAYERS)].pop();
-  if (top) { top.classList.contains('cam') ? top.querySelector('.cam-x').click() : top.remove(); }
-  else if (!$('#sheetWrap').hidden) closeSheet(true);
+// Android-Zurück: mit CloseWatcher (kein Seitenwechsel, keine Wisch-Animation der ganzen App),
+// sonst Rückfall auf einen History-Eintrag.
+const HAS_CW = 'CloseWatcher' in window;
+let cw = null;
+function anyLayer() { return !!document.querySelector(LAYERS + ':not(.closing)') || (!$('#sheetWrap').hidden && !$('#sheetWrap').classList.contains('closing')) || pshopMenu; }
+function closeTopLayer() {
+  const top = [...document.querySelectorAll(LAYERS)].filter(el => !el.classList.contains('closing')).pop();
+  if (top) {
+    if (top.classList.contains('cam')) top.querySelector('.cam-x').click();
+    else if (top._close) top._close();
+    else { top.classList.add('closing'); top.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160 }).onfinish = () => top.remove(); }
+  } else if (!$('#sheetWrap').hidden) closeSheet(true);
   else if (pshopMenu) { pshopMenu = false; render(); }
+}
+function layerOpened() {
+  if (HAS_CW) {
+    if (cw) return;
+    try { cw = new CloseWatcher(); } catch { cw = null; return; }
+    cw.onclose = () => { cw = null; closeTopLayer(); setTimeout(() => { if (anyLayer()) layerOpened(); }, 0); };
+    return;
+  }
+  if (!(history.state && history.state.sg)) history.pushState({ sg: 1 }, '');
+}
+function layerClosedByUI() {
+  setTimeout(() => {
+    if (anyLayer()) return;
+    if (cw) { cw.destroy(); cw = null; }
+    else if (!HAS_CW && history.state && history.state.sg) history.back();
+  }, 0);
+}
+addEventListener('popstate', () => {
+  if (HAS_CW) return;
+  closeTopLayer();
   if (anyLayer()) history.pushState({ sg: 1 }, '');
 });
 new MutationObserver(ms => { if (anyLayer()) layerOpened(); else if (ms.some(m => m.removedNodes.length)) layerClosedByUI(); }).observe(document.body, { childList: true });
 function openSheet(html) {
   layerOpened();
+  $('#sheetWrap').classList.remove('closing'); $('#sheetWrap').getAnimations({ subtree: true }).forEach(a => a.cancel());
   $('#sheetWrap').dataset.force = '';
   $('#sheet').innerHTML = `<div class="grab" title="Schließen"></div><button class="sheet-x" title="Schließen" aria-label="Schließen">✕</button>${html}`;
   $('#sheet .sheet-x').onclick = () => closeSheet();
   $('#sheetWrap').hidden = false;
   $('#sheet .grab').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
 }
+addEventListener('click', ev => {
+  if (!pshopMenu || ev.target.closest('.pshop-menu, [data-pshopmenu]')) return;
+  ev.stopPropagation(); ev.preventDefault();
+  pshopMenu = false; layerClosedByUI(); render();
+}, true);
 // ---------- Kamera mit quadratischem Ausschnitt ----------
 async function openCamera(itemId, shopId) {
   const it = itemById(itemId); if (!it) return;
@@ -586,13 +635,15 @@ function zoomPhoto(thumb) {
   img.animate([{ transform: from, borderRadius: '40px' }, { transform: 'none', borderRadius: '18px' }], opts);
   ov.animate([{ background: 'rgba(0,0,0,0)' }, { background: 'rgba(0,0,0,.6)' }], { ...opts, fill: 'forwards' });
   const close = e => {
-    e.preventDefault(); e.stopPropagation();
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    ov.classList.add('closing');
     document.removeEventListener('pointerdown', close, true);
     img.animate([{ transform: 'none' }, { transform: from, borderRadius: '40px' }], { ...opts, duration: 220, fill: 'forwards' });
     ov.animate([{ background: 'rgba(0,0,0,.6)' }, { background: 'rgba(0,0,0,0)' }], { duration: 220, fill: 'forwards' }).onfinish = () => ov.remove();
     // den folgenden Klick schlucken, damit nichts anderes ausgelöst wird
-    addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); }, { capture: true, once: true });
+    if (e) addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); }, { capture: true, once: true });
   };
+  ov._close = () => close();
   setTimeout(() => document.addEventListener('pointerdown', close, true), 50);
 }
 
@@ -627,7 +678,17 @@ function sortSheet() {
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
   $('#sheet [data-sortdone]').onclick = () => { closeSheet(); render(); };
 }
-function closeSheet(fromBack) { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; sheetItem = null; if (!fromBack) layerClosedByUI(); }
+function closeSheet(fromBack) {
+  const w = $('#sheetWrap'); sheetItem = null;
+  if (w.hidden || w.classList.contains('closing')) return;
+  const done = () => { w.classList.remove('closing'); w.hidden = true; $('#sheet').innerHTML = ''; if (!fromBack) layerClosedByUI(); };
+  if (REDUCED.matches) return done();
+  w.classList.add('closing');
+  const h = $('#sheet').getBoundingClientRect().height + 40;
+  const wide = matchMedia('(min-width: 700px)').matches;
+  $('#sheet').animate([{ transform: wide ? 'translateX(-50%)' : 'none' }, { transform: (wide ? 'translateX(-50%) ' : '') + `translateY(${h}px)` }], { duration: 240, easing: 'cubic-bezier(.4,0,.8,.6)', fill: 'forwards' });
+  $('.sheet-backdrop', w).animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, fill: 'forwards' }).onfinish = () => { w.getAnimations({ subtree: true }).forEach(a => a.cancel()); done(); };
+}
 
 function itemSheet(id) {
   const it = itemById(id); if (!it) return;
