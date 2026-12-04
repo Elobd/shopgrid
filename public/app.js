@@ -212,8 +212,10 @@ function rowHTML(item, entry) {
   const showPic = prefs.view === 'photo' && picOf(item);
   const pt = priceTag(item, entry);
   const who = entry && entry.added_by && userById(entry.added_by);
+  const pic = picOf(item);
   return `<button class="rowitem" data-id="${item.id}">
-    <span class="ri${showPic ? ' pic' : ''}" ${showPic ? `style="background-image:url('${photoUrl(item)}')"` : ''}>${showPic ? '' : iconHTML(item.icon)}</span>
+    <span class="ri">${iconHTML(item.icon)}</span>
+    ${pic ? `<span class="ri pic rphoto" data-zoom="${photoUrl(item)}" style="background-image:url('${photoUrl(item)}')"></span>` : ''}
     <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
     ${pt ? `<span class="rp">${pt}</span>` : ''}${cheapHTML(item.id)}
     ${who && S.users.length > 1 ? `<span class="who" style="background-color:${who.color};${userPic(who)}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
@@ -406,6 +408,30 @@ function openSheet(html) {
   $('#sheetWrap').hidden = false;
   $('#sheet .grab').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
 }
+// ---------- Foto groß anzeigen (wächst aus dem Vorschaubild heraus) ----------
+function zoomPhoto(thumb) {
+  const a = thumb.getBoundingClientRect();
+  const ov = document.createElement('div'); ov.className = 'zoom-ov';
+  const img = document.createElement('div'); img.className = 'zoom-img';
+  img.style.backgroundImage = `url('${thumb.dataset.zoom}')`;
+  ov.appendChild(img); document.body.appendChild(ov);
+  const size = Math.min(innerWidth - 32, innerHeight - 160, 560);
+  Object.assign(img.style, { width: size + 'px', height: size + 'px', left: (innerWidth - size) / 2 + 'px', top: (innerHeight - size) / 2 + 'px' });
+  const from = `translate(${a.left - (innerWidth - size) / 2}px, ${a.top - (innerHeight - size) / 2}px) scale(${a.width / size})`;
+  const opts = { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' };
+  img.animate([{ transform: from, borderRadius: '40px' }, { transform: 'none', borderRadius: '18px' }], opts);
+  ov.animate([{ background: 'rgba(0,0,0,0)' }, { background: 'rgba(0,0,0,.6)' }], { ...opts, fill: 'forwards' });
+  const close = e => {
+    e.preventDefault(); e.stopPropagation();
+    document.removeEventListener('pointerdown', close, true);
+    img.animate([{ transform: 'none' }, { transform: from, borderRadius: '40px' }], { ...opts, duration: 220, fill: 'forwards' });
+    ov.animate([{ background: 'rgba(0,0,0,.6)' }, { background: 'rgba(0,0,0,0)' }], { duration: 220, fill: 'forwards' }).onfinish = () => ov.remove();
+    // den folgenden Klick schlucken, damit nichts anderes ausgelöst wird
+    addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); }, { capture: true, once: true });
+  };
+  setTimeout(() => document.addEventListener('pointerdown', close, true), 50);
+}
+
 // ---------- Kategorien sortieren (Reihenfolge wie im Laden) ----------
 function sortSheet() {
   const cats = S.categories.filter(c => S.items.some(i => i.category === c));
@@ -465,7 +491,7 @@ function itemSheet(id) {
       ${it.photo ? '<button class="btn wide" data-delphoto>Foto entfernen</button>' : ''}
       <button class="btn primary wide" data-save>${e ? 'Speichern' : 'Speichern & auf die Liste'}</button>
       ${e ? '<button class="btn wide" data-check>✓ Abhaken (gekauft)</button>' : ''}
-      <button class="btn danger wide" data-delitem>Produkt aus dem Sortiment löschen</button>
+      <button class="btn danger-solid wide" data-delitem>Produkt aus dem Sortiment löschen</button>
     </div>`);
   const sh = $('#sheet');
   let chosenIcon = it.icon;
@@ -646,6 +672,7 @@ main.addEventListener('contextmenu', ev => {
   if (ev.pointerType !== 'touch' && !longPressed) { clearTimeout(pressTimer); longPressed = true; itemSheet(+t.dataset.id); }
 });
 main.addEventListener('click', ev => {
+  const z = ev.target.closest('[data-zoom]'); if (z) { ev.stopPropagation(); return zoomPhoto(z); }
   const ld = ev.target.closest('.logo-drop, .user-pic'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
   if (ev.target.closest('[data-sortcats]')) return sortSheet();
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
