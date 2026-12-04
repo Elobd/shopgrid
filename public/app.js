@@ -493,6 +493,7 @@ function renderSettings(main) {
     <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
+    ${installCardHTML()}
     ${alexaCardHTML()}
     <div class="card"><h3>Über ShopGrid</h3><p>Version 0.9 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
@@ -965,20 +966,79 @@ function installBar(html) {
   if (!b) { b = document.createElement('div'); b.id = 'installBar'; document.body.appendChild(b); }
   b.innerHTML = html;
 }
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/.test(UA);
+const IN_APP_BROWSER = /WhatsApp|FBAN|FBAV|Instagram|Line\/|; wv\)/.test(UA); // Link in WhatsApp & Co. geöffnet
+const IS_PHONE = matchMedia('(pointer: coarse)').matches;
+const CHROME_INTENT = 'intent://' + APP_URL.replace('https://', '') + '#Intent;scheme=https;package=com.android.chrome;end';
+function installCardHTML() {
+  if (isApp()) return '';
+  return `<div class="card"><h3>App installieren</h3>
+    <p class="meta">Mit einem eigenen Symbol am Startbildschirm, ohne Adressleiste – wie eine normale App.</p>
+    ${installEvt ? `<button class="btn primary block" data-install>📲 ShopGrid installieren</button>`
+      : `<button class="btn primary block" data-installhelp>📲 So installierst du ShopGrid</button>`}</div>`;
+}
+const IH_DOTS = '<span class="ih-key">⋮</span>';
+const IH_SHARE = '<span class="ih-key"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg></span>';
+function installHelp() {
+  const step = (n, t) => `<li><span class="ih-n">${n}</span><span>${t}</span></li>`;
+  let body;
+  if (!isSecureContext) {
+    body = `<p class="meta">Diese Adresse kann man nicht installieren. Öffne ShopGrid über die sichere Adresse:</p>
+      <a class="btn primary block" href="${APP_URL}">ShopGrid sicher öffnen</a>`;
+  } else if (IN_APP_BROWSER && IS_ANDROID) {
+    body = `<p class="meta">Du hast den Link in WhatsApp (oder einer anderen App) geöffnet – dort kann man nicht installieren. Öffne ShopGrid in Chrome:</p>
+      <a class="btn primary block" href="${CHROME_INTENT}">In Chrome öffnen</a>
+      <ol class="ih">${step(1, 'In Chrome erscheint unten „ShopGrid installieren“ – antippen.')}${step(2, 'Klappt der Knopf nicht: oben rechts auf ' + IH_DOTS + ' tippen → <b>In Chrome öffnen</b>.')}</ol>
+      <button class="btn block" data-copyurl>Adresse kopieren</button>`;
+  } else if (IS_IOS) {
+    body = `<ol class="ih">${IN_APP_BROWSER ? step('!', 'Zuerst in <b>Safari</b> öffnen (Link kopieren und in Safari einfügen).') : ''}
+      ${step(1, 'Unten in Safari auf ' + IH_SHARE + ' <b>Teilen</b> tippen.')}
+      ${step(2, 'Nach unten scrollen → <b>Zum Home-Bildschirm</b>.')}
+      ${step(3, 'Rechts oben <b>Hinzufügen</b> tippen – fertig.')}</ol>
+      ${IN_APP_BROWSER ? '<button class="btn block" data-copyurl>Adresse kopieren</button>' : ''}`;
+  } else if (IS_PHONE) {
+    body = `<ol class="ih">${step(1, 'Oben rechts in Chrome auf ' + IH_DOTS + ' tippen.')}
+      ${step(2, 'Auf <b>App installieren</b> (oder „Zum Startbildschirm hinzufügen“) tippen.')}
+      ${step(3, '<b>Installieren</b> bestätigen – das Symbol erscheint am Startbildschirm.')}</ol>
+      <p class="meta">Steht dort „App öffnen“, ist ShopGrid schon installiert – einfach das Symbol am Startbildschirm verwenden.</p>`;
+  } else {
+    body = `<ol class="ih">${step(1, 'In Chrome oder Edge rechts in der Adressleiste auf das Symbol <b>„App installieren“</b> klicken (Bildschirm mit Pfeil).')}
+      ${step(2, 'Oder: Menü ' + IH_DOTS + ' → <b>Streamen, speichern und teilen</b> → <b>ShopGrid installieren</b>.')}
+      ${step(3, '<b>Installieren</b> bestätigen.')}</ol>`;
+  }
+  openSheet(`<h2>ShopGrid installieren</h2>${body}`);
+}
+async function doInstall() {
+  if (!installEvt) return installHelp();
+  const e = installEvt; installEvt = null; installBar('');
+  e.prompt(); const r = await e.userChoice; dlog('install', { msg: r.outcome });
+  if (tab === 'settings') render();
+}
 addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); installEvt = e;
-  if (!matchMedia('(pointer: coarse)').matches || store.get('sg_noinstall', false)) return; // am PC nicht anzeigen
+  if (tab === 'settings') render();
+  if (!IS_PHONE || store.get('sg_noinstall', false)) return; // am PC nur in den Einstellungen
   dlog('install', { msg: 'bereit' });
   installBar(`<button id="doInstall">📲 ShopGrid als App installieren</button><button class="x" id="noInstall">✕</button>`);
 });
-addEventListener('appinstalled', () => { installBar(''); dlog('install', { msg: 'installiert' }); });
+addEventListener('appinstalled', () => { installEvt = null; installBar(''); dlog('install', { msg: 'installiert' }); if (tab === 'settings') render(); });
 document.addEventListener('click', async e => {
-  if (e.target.id === 'doInstall' && installEvt) {
-    installEvt.prompt(); const r = await installEvt.userChoice; dlog('install', { msg: r.outcome });
-    installEvt = null; installBar('');
-  }
+  if (e.target.closest('#doInstall, [data-install]')) return doInstall();
+  if (e.target.closest('#helpInstall, [data-installhelp]')) { if (e.target.id === 'helpInstall') installBar(''); return installHelp(); }
+  if (e.target.closest('[data-copyurl]')) { try { await navigator.clipboard.writeText(APP_URL); toast('Adresse kopiert'); } catch { toast(APP_URL); } return; }
   if (e.target.id === 'noInstall') { installBar(''); store.set('sg_noinstall', true); }
 });
+// Beim ersten Öffnen am Handy: Hinweis, auch wenn der Browser keinen Installieren-Knopf anbietet
+if (isSecureContext && IS_PHONE && !isApp() && !store.get('sg_noinstall', false)) {
+  setTimeout(() => {
+    if (installEvt || isApp() || document.getElementById('installBar')) return;
+    installBar(IN_APP_BROWSER && IS_ANDROID
+      ? `<a id="goInstall" href="${CHROME_INTENT}">📲 In Chrome öffnen zum Installieren</a><button class="x" id="noInstall">✕</button>`
+      : `<button id="helpInstall">📲 Als App installieren – so geht's</button><button class="x" id="noInstall">✕</button>`);
+  }, 3500);
+}
 if (!isSecureContext && !isApp() && matchMedia('(pointer: coarse)').matches) {
   // Diese Adresse (http/IP) kann nicht installiert werden → zur installierbaren Adresse wechseln
   fetch(APP_URL + 'api/health', { signal: AbortSignal.timeout(6000) }).then(r => r.json())
