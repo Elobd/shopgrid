@@ -7,7 +7,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
-const THEMES = { Grün: '#4f9d8d', Mint: '#69b0a2', Tanne: '#2f7a64', Ozean: '#2c6fbb', Koralle: '#e4572e', Pflaume: '#7b4fa3', Graphit: '#4a5258' };
+const THEMES = { Grün: '#6bb5a9', Mint: '#69b0a2', Tanne: '#2f7a64', Ozean: '#2c6fbb', Koralle: '#e4572e', Pflaume: '#7b4fa3', Graphit: '#4a5258' };
 const USER_COLORS = ['#e4572e', '#2c6fbb', '#3f8f6b', '#7b4fa3', '#e08a1e', '#c2417a'];
 
 // Gespeicherten Zustand prüfen: alte/kaputte Daten aus früheren Versionen dürfen die App nie blockieren
@@ -335,7 +335,7 @@ function renderSettings(main) {
     <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
-    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.7 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.9 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
 

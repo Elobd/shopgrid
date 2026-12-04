@@ -1,5 +1,5 @@
 :root {
-  --accent: #4f9d8d; --accent-ink: #fff;
+  --accent: #6bb5a9; --bar: #ffffff; --accent-ink: #fff;
   --bg: #eceeed; --surface: #ffffff; --tile: #d38f89; --tile-ink: #ffffff;
   --muted: #6f7979; --line: #d9dddc; --ink: #1f2424;
   --tile-size: 104px; --radius: 14px;
@@ -7,7 +7,7 @@
   color-scheme: light;
 }
 :root[data-mode="dark"] {
-  --bg: #1e2425; --surface: #2a3233; --tile: #7a4c49; --tile-ink: #eef1f2;
+  --bg: #303e47; --surface: #3a4952; --bar: #24353d; --tile: #8a5553; --tile-ink: #eef1f2;
   --muted: #9aa6ab; --line: #36434a; --ink: #eef1f2;
   --shadow: 0 1px 2px rgba(0,0,0,.3);
   color-scheme: dark;
@@ -256,3 +256,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #installBar{position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:60;display:flex;gap:8px}
 #installBar #doInstall,#installBar #goInstall{flex:1;display:block;text-align:center;padding:16px;border:0;border-radius:14px;background:#2e7d6b;color:#fff;font:600 17px system-ui;text-decoration:none;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 #installBar .x{width:52px;border:0;border-radius:14px;background:#555;color:#fff;font-size:18px}
+
+/* 0.9 Design nach Bring: Eingabe unten, große Überschrift, Bring-Grün */
+#app { padding-bottom: calc(136px + env(safe-area-inset-bottom)); }
+.tabs { background: var(--bar); border-top: 0; box-shadow: none; }
+.search { position: fixed; top: auto; left: 0; right: 0; bottom: calc(58px + env(safe-area-inset-bottom)); z-index: 29;
+  padding: 10px 12px 8px; background: var(--bar); max-width: none !important; margin: 0 !important;
+  box-shadow: 0 -6px 16px rgba(0,0,0,.12); border-radius: 18px 18px 0 0; }
+.search form { max-width: 980px; margin: 0 auto; }
+.search input { height: 48px; background: #fff; color: #1f2424; border: 0; border-radius: 12px; font-size: 16px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+.search input::placeholder { color: #7b8585; }
+.search button { height: 48px; min-width: 52px; font-size: 22px; }
+:root[data-mode="light"] .search { box-shadow: 0 -2px 10px rgba(0,0,0,.08); }
+.list-head h2 { font-size: 28px; font-weight: 800; letter-spacing: -.3px; }
+.list-head h2 .count { font-size: 15px; }
+.toast { bottom: calc(140px + env(safe-area-inset-bottom)); }
+#installBar { bottom: calc(140px + env(safe-area-inset-bottom)); }
+.tabs { height: calc(58px + env(safe-area-inset-bottom)); align-items: stretch; }
+.tabs button { justify-content: center; }
