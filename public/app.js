@@ -221,10 +221,10 @@ function collageHTML(item) {
   return `<div class="pic collage n${n}">${ph.slice(0, 4).map(f => `<span style="background-image:url('/photos/${encodeURIComponent(f)}')"></span>`).join('')}</div>`;
 }
 function tileHTML(item, { on, ghost, entry } = {}) {
-  const showPic = prefs.view === 'photo' && picOf(item);
+  const showPic = prefs.view === 'photo' && prefs.pshop && picOf(item);
   const who = entry && entry.added_by && userById(entry.added_by);
   return `<button class="tile${on ? ' on' : ''}${ghost ? ' ghost' : ''}${showPic ? ' has-pic' : ''}" data-id="${item.id}">
-    ${showPic ? (prefs.pshop ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : collageHTML(item)) : `<div class="ico">${iconHTML(item.icon)}</div>`}
+    ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
     <div class="nm">${hyph(item.name)}</div>
     ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
     ${hasPhotos(item) ? `<span class="pic-hint" data-gallery="${item.id}" title="Fotos ansehen">${SVG_CAM}</span>` : ''}
@@ -379,7 +379,8 @@ function renderList(main) {
   lh.innerHTML = `<h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>
     <button class="pshop-btn" data-pshopmenu title="Supermarkt für die Fotos">${prefs.pshop ? shopTag(prefs.pshop) : '<span class="shop-tag all">Alle Märkte</span>'}<span class="caret">▾</span></button>
     ${listTools()}
-    ${pshopMenu ? `<div class="pshop-menu"><button data-pshop="" class="${!prefs.pshop ? 'on' : ''}"><span class="shop-tag all">Alle Supermärkte</span><small>Fotos als Collage</small></button>${GAL_SHOPS.map(g => `<button data-pshop="${g[0]}" class="${prefs.pshop === g[0] ? 'on' : ''}">${shopTag(g[0])}</button>`).join('')}</div>` : ''}`;
+    ${pshopMenu ? `<div class="pshop-menu"><button data-pshop="" class="all${!prefs.pshop ? ' on' : ''}">Alle Supermärkte <small>· Icons statt Fotos</small></button>
+      <div class="pshop-grid">${GAL_SHOPS.map(g => { const sh = shopById(g[0]); return `<button data-pshop="${g[0]}" class="logo${prefs.pshop === g[0] ? ' on' : ''}" title="${g[1]}">${sh && sh.logo ? `<img src="${logoUrl(sh)}" alt="${g[1]}">` : shopTag(g[0])}</button>`; }).join('')}</div></div>` : ''}`;
   const before = flipBefore(main);
   let html = '';
 

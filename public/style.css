@@ -384,3 +384,12 @@ html, body { overscroll-behavior-y: contain; }
 #listHead h2 { font-size: clamp(17px, 5vw, 28px); flex: none; }
 .pshop-btn { min-width: 56px; flex: 1 1 0; }
 #listHead .seg.mini svg, #listHead .seg.mini .fi { width: 16px; height: 16px; }
+
+/* 0.9.7 Supermarkt-Auswahl als Logo-Raster */
+.pshop-menu { padding: 10px; gap: 10px; }
+.pshop-menu button.all { justify-content: center; padding: 10px; font-weight: 700; background: rgba(255,255,255,.06); }
+.pshop-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pshop-grid button.logo { height: 58px; padding: 6px; background: #fff; border-radius: 12px; justify-content: center; }
+.pshop-grid button.logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.pshop-grid button.logo .shop-tag { width: 100%; }
+.pshop-grid button.logo.on { box-shadow: 0 0 0 3px var(--accent); }
