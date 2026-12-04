@@ -225,6 +225,7 @@ const SVG_ICON = '<span class="fi" style="--i:url(\'/icons/fa/apple-whole.svg\')
 const SVG_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>';
 function listTools() {
   return `<div class="tools">
+    <div class="seg mini"><button data-sortcats title="Kategorien sortieren"><svg viewBox="0 0 24 24"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button></div>
 
     <div class="seg mini"><button data-pref="layout" data-val="grid" class="${prefs.layout === 'grid' ? 'on' : ''}" title="Kacheln">${SVG_GRID}</button><button data-pref="layout" data-val="rows" class="${prefs.layout === 'rows' ? 'on' : ''}" title="Liste">${SVG_ROWS}</button></div>
     <div class="seg mini"><button data-pref="view" data-val="icon" class="${prefs.view === 'icon' ? 'on' : ''}" title="Icons">${SVG_ICON}</button><button data-pref="view" data-val="photo" class="${prefs.view === 'photo' ? 'on' : ''}" title="Fotos">${SVG_PHOTO}</button></div>
@@ -289,7 +290,9 @@ function renderList(main) {
   }
   const q = $('#q', main); if (q.value !== query) q.value = query;
   $('#priceBar', main).innerHTML = priceBtnHTML() + (pricePanel ? pricePanelHTML() : '');
-  const listItems = S.list.map(e => ({ e, it: itemById(e.item_id) })).filter(x => x.it);
+  const catIdx = c => { const i = S.categories.indexOf(c); return i < 0 ? 999 : i; };
+  const listItems = S.list.map(e => ({ e, it: itemById(e.item_id) })).filter(x => x.it)
+    .sort((a, b) => catIdx(a.it.category) - catIdx(b.it.category)); // Liste in Laden-Reihenfolge
   const lh = $('#listHead', main);
   lh.hidden = !!query.trim();
   lh.innerHTML = `<h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}`;
@@ -402,6 +405,37 @@ function openSheet(html) {
   $('#sheet').innerHTML = `<div class="grab" title="Schließen"></div>${html}`;
   $('#sheetWrap').hidden = false;
   $('#sheet .grab').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
+}
+// ---------- Kategorien sortieren (Reihenfolge wie im Laden) ----------
+function sortSheet() {
+  const cats = S.categories.filter(c => S.items.some(i => i.category === c));
+  openSheet(`<h2>Kategorien sortieren</h2><p class="meta">Halte <b>≡</b> gedrückt und ziehe die Kategorie an ihren Platz – so wie die Regale im Laden angeordnet sind.</p>
+    <div class="cat-sort">${cats.map(c => `<div class="cat-row" data-cat="${esc(c)}"><span class="cat-name">${esc(c)}</span><span class="handle">≡</span></div>`).join('')}</div>
+    <button class="btn primary block" data-sortdone>Fertig</button>`);
+  const box = $('#sheet .cat-sort');
+  let drag = null, startY = 0, dy0 = 0;
+  box.addEventListener('pointerdown', e => {
+    const row = e.target.closest('.cat-row'); if (!row) return;
+    e.preventDefault(); drag = row; startY = e.clientY; dy0 = 0;
+    row.setPointerCapture(e.pointerId); row.classList.add('dragging');
+  });
+  box.addEventListener('pointermove', e => {
+    if (!drag) return;
+    let dy = e.clientY - startY;
+    const prev = drag.previousElementSibling, next = drag.nextElementSibling;
+    if (next && dy > next.offsetHeight / 2) { box.insertBefore(next, drag); startY += next.offsetHeight; dy -= next.offsetHeight; }
+    else if (prev && dy < -prev.offsetHeight / 2) { box.insertBefore(drag, prev); startY -= prev.offsetHeight; dy += prev.offsetHeight; }
+    drag.style.transform = `translateY(${dy}px)`;
+  });
+  const end = async () => {
+    if (!drag) return;
+    drag.style.transform = ''; drag.classList.remove('dragging'); drag = null;
+    const order = [...box.querySelectorAll('.cat-row')].map(r => r.dataset.cat);
+    S.categories = [...order, ...S.categories.filter(c => !order.includes(c))];
+    try { await req('PUT', '/api/categories/order', { order: S.categories }); } catch { toast('Reihenfolge konnte nicht gespeichert werden'); }
+  };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+  $('#sheet [data-sortdone]').onclick = () => { closeSheet(); render(); };
 }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; sheetItem = null; }
 
@@ -613,6 +647,7 @@ main.addEventListener('contextmenu', ev => {
 });
 main.addEventListener('click', ev => {
   const ld = ev.target.closest('.logo-drop, .user-pic'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
+  if (ev.target.closest('[data-sortcats]')) return sortSheet();
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
   const ps = ev.target.closest('[data-pickshop]');
   if (ps) { prefs.shop = ps.dataset.pickshop; pricePanel = false; savePrefs(); return render(); }

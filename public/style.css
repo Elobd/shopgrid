@@ -294,3 +294,12 @@ body { background: var(--bg); }
 #stickyTop { position: sticky; top: var(--hdr, 58px); z-index: 14; background: var(--bg); box-shadow: 0 10px 12px -10px rgba(0,0,0,.35); }
 #stickyTop #priceBar { position: static; }
 #listHead { padding: 12px 16px 10px; margin: 0; }
+
+/* 0.9.3 Kategorien sortieren */
+.cat-sort { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 16px; touch-action: none; }
+.cat-row { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 12px;
+  background: var(--surface); box-shadow: var(--shadow); user-select: none; -webkit-user-select: none; cursor: grab; position: relative; }
+.cat-row .cat-name { font-weight: 600; }
+.cat-row .handle { font-size: 22px; color: var(--muted); padding: 0 4px; }
+.cat-row.dragging { z-index: 2; box-shadow: 0 8px 22px rgba(0,0,0,.35); background: var(--accent); color: #fff; cursor: grabbing; }
+.cat-row.dragging .handle { color: #fff; }

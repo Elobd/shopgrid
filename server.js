@@ -119,11 +119,17 @@ const readBody = (req, limit = 15e6) => new Promise((resolve, reject) => {
 const readJson = async req => { const b = await readBody(req, 1e6); return b.length ? JSON.parse(b.toString('utf8')) : {}; };
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
+function catOrder() {
+  let saved = [];
+  try { saved = JSON.parse(db.prepare("SELECT value FROM meta WHERE key='cat_order'").get()?.value || '[]'); } catch {}
+  const all = [...new Set([...CATEGORIES, ...db.prepare('SELECT DISTINCT category FROM items').all().map(r => r.category).filter(Boolean)])];
+  return [...saved.filter(c => all.includes(c)), ...all.filter(c => !saved.includes(c))];
+}
 function state() {
   return {
     version,
     build: BUILD,
-    categories: CATEGORIES,
+    categories: catOrder(),
     icons: ICONS.ALL,
     users: db.prepare('SELECT id, name, color, photo FROM users ORDER BY id').all(),
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
@@ -273,6 +279,12 @@ async function api(req, res, url) {
     db.prepare('INSERT OR IGNORE INTO users (name, color) VALUES (?, ?)').run(String(name).trim().slice(0, 30), color || '#e4572e');
     const u = db.prepare('SELECT id, name, color FROM users WHERE name = ?').get(String(name).trim());
     changed(); return send(res, 200, u);
+  }
+  if (p === '/api/categories/order' && m === 'PUT') {
+    const b = await readJson(req);
+    if (!Array.isArray(b.order)) return send(res, 400, { error: 'Reihenfolge fehlt' });
+    db.prepare("INSERT INTO meta (key, value) VALUES ('cat_order', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(b.order.map(String).slice(0, 100)));
+    changed(); return send(res, 200, { ok: true });
   }
   if ((mm = p.match(/^\/api\/users\/(\d+)\/photo$/))) {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(+mm[1]);
