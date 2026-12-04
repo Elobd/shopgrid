@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS prices (
   }
   try { db.exec('ALTER TABLE prices ADD COLUMN url TEXT'); } catch {}
   try { db.exec('ALTER TABLE prices ADD COLUMN photo_src TEXT'); } catch {}
+  try { db.exec('ALTER TABLE users ADD COLUMN photo TEXT'); } catch {}
 }
 db.exec('PRAGMA foreign_keys = ON');
 
@@ -124,7 +125,7 @@ function state() {
     build: BUILD,
     categories: CATEGORIES,
     icons: ICONS.ALL,
-    users: db.prepare('SELECT id, name, color FROM users ORDER BY id').all(),
+    users: db.prepare('SELECT id, name, color, photo FROM users ORDER BY id').all(),
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),
     recent: db.prepare('SELECT item_id, bought_by, bought_at FROM recent ORDER BY bought_at DESC LIMIT 24').all(),
@@ -272,6 +273,16 @@ async function api(req, res, url) {
     db.prepare('INSERT OR IGNORE INTO users (name, color) VALUES (?, ?)').run(String(name).trim().slice(0, 30), color || '#e4572e');
     const u = db.prepare('SELECT id, name, color FROM users WHERE name = ?').get(String(name).trim());
     changed(); return send(res, 200, u);
+  }
+  if ((mm = p.match(/^\/api\/users\/(\d+)\/photo$/))) {
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(+mm[1]);
+    if (!u) return send(res, 404, { error: 'Person nicht gefunden' });
+    if (m === 'DELETE') { rmImage(u.photo); db.prepare('UPDATE users SET photo = NULL WHERE id = ?').run(u.id); }
+    else {
+      let file; try { file = await imageFromRequest(req, `user${u.id}`); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
+      rmImage(u.photo); db.prepare('UPDATE users SET photo = ? WHERE id = ?').run(file, u.id);
+    }
+    changed(); return send(res, 200, { ok: true });
   }
   if ((mm = p.match(/^\/api\/users\/(\d+)$/)) && m === 'PATCH') {
     const b = await readJson(req);

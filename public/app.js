@@ -158,7 +158,7 @@ function applyPrefs() {
   $('meta[name=theme-color]').content = THEMES[prefs.theme];
   const m = me && userById(me.id);
   $('#meBtn').textContent = m ? initial(m.name) : '?';
-  $('#meBtn').style.background = m ? m.color : '#555';
+  $('#meBtn').style.cssText = `background-color:${m ? m.color : '#555'};${userPic(m)}`;
   renderShopBadge();
 }
 function savePrefs() { store.set('sg_prefs', prefs); applyPrefs(); }
@@ -204,7 +204,7 @@ function tileHTML(item, { on, ghost, entry } = {}) {
     ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
     <div class="nm">${esc(item.name)}</div>
     ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
-    ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
+    ${who && S.users.length > 1 ? `<span class="who" style="background-color:${who.color};${userPic(who)}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
     ${on ? cheapHTML(item.id) : ''}
   </button>`;
 }
@@ -216,7 +216,7 @@ function rowHTML(item, entry) {
     <span class="ri${showPic ? ' pic' : ''}" ${showPic ? `style="background-image:url('${photoUrl(item)}')"` : ''}>${showPic ? '' : iconHTML(item.icon)}</span>
     <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
     ${pt ? `<span class="rp">${pt}</span>` : ''}${cheapHTML(item.id)}
-    ${who && S.users.length > 1 ? `<span class="who" style="background:${who.color}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
+    ${who && S.users.length > 1 ? `<span class="who" style="background-color:${who.color};${userPic(who)}" title="von ${esc(who.name)}">${esc(initial(who.name))}</span>` : ''}
   </button>`;
 }
 const SVG_GRID = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
@@ -317,8 +317,9 @@ function renderList(main) {
   $('#inner', main).innerHTML = html;
 }
 
+function userPic(u) { return u && u.photo ? `background-image:url('/photos/${encodeURIComponent(u.photo)}');background-size:cover;background-position:center;color:transparent;` : ''; }
 function renderSettings(main) {
-  const users = S.users.map(u => `<div class="row"><div class="user-chip"><span class="dot" style="background:${u.color}">${esc(initial(u.name))}</span>${esc(u.name)}${me && me.id === u.id ? ' <small style="color:var(--muted)">(du)</small>' : ''}</div>
+  const users = S.users.map(u => `<div class="row"><div class="user-chip"><span class="dot user-pic" data-user="${u.id}" title="Profilbild hierher ziehen oder antippen" style="background-color:${u.color};${userPic(u)}">${esc(initial(u.name))}</span>${esc(u.name)}${me && me.id === u.id ? ' <small style="color:var(--muted)">(du)</small>' : ''}</div>
     ${me && me.id === u.id ? '' : `<button class="btn" data-switch="${u.id}">Wechseln</button>`}</div>`).join('');
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-pref="${key}" data-val="${v}" class="${prefs[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   main.innerHTML = `<div class="page">
@@ -480,6 +481,7 @@ let photoTarget = null, sheetItem = null;
 // Ziel eines Bildes: Produktfoto, Packungsfoto je Supermarkt oder Supermarkt-Logo
 const itemTarget = id => ({ url: `/api/items/${id}/photo`, item: id });
 function targetOf(el) {
+  if (el.matches('.user-pic')) return { url: `/api/users/${el.dataset.user}/photo`, avatar: true };
   if (el.matches('.logo-drop')) return { url: `/api/shops/${el.dataset.shop}/logo`, logo: true };
   if (el.matches('.price-pic')) return { url: `/api/prices/${el.dataset.item}/${el.dataset.shop}/photo`, keepSheet: +el.dataset.item };
   if (el.matches('.dropzone')) return sheetItem ? itemTarget(sheetItem) : null;
@@ -488,7 +490,7 @@ function targetOf(el) {
 function pickPhoto(target) {
   photoTarget = typeof target === 'number' ? itemTarget(target) : target;
   const inp = $('#photoInput'); inp.value = '';
-  if (photoTarget.logo) inp.removeAttribute('capture'); else inp.setAttribute('capture', 'environment'); // Logos aus der Galerie, Fotos mit der Kamera
+  if (photoTarget.logo || photoTarget.avatar) inp.removeAttribute('capture'); else inp.setAttribute('capture', 'environment'); // Logos aus der Galerie, Fotos mit der Kamera
   inp.click();
 }
 async function uploadImageFile(target, f) {
@@ -503,6 +505,7 @@ async function uploadImageFile(target, f) {
 }
 async function photoDone(target) {
   if (target.logo) { await refresh(); return toast('Logo gespeichert'); }
+  if (target.avatar) { await refresh(); return toast('Profilbild gespeichert'); }
   if (target.keepSheet) { await refresh(); itemSheet(target.keepSheet); return toast('Packungsfoto gespeichert'); }
   closeSheet(); refresh();
   toast(prefs.view === 'photo' ? 'Foto gespeichert' : 'Foto gespeichert – zum Anzeigen in der Liste auf „Fotos“ umschalten');
@@ -533,7 +536,7 @@ async function handleImageDrop(target, dt) {
   catch (e) { toast(e.message && e.status ? e.message + ' – Tipp: Bild zuerst groß öffnen, dann ziehen' : 'Kein Bild erkannt – Tipp: Bild zuerst groß öffnen, dann ziehen'); }
 }
 document.addEventListener('dragover', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic');
   if (!t) return;
   ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy';
   document.querySelectorAll('.drop').forEach(x => x !== t && x.classList.remove('drop'));
@@ -541,7 +544,7 @@ document.addEventListener('dragover', ev => {
 });
 document.addEventListener('dragleave', ev => { const t = ev.target.closest && ev.target.closest('.drop'); if (t && !t.contains(ev.relatedTarget)) t.classList.remove('drop'); });
 document.addEventListener('drop', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic');
   if (!t) return;
   ev.preventDefault(); t.classList.remove('drop');
   const target = targetOf(t);
@@ -568,7 +571,7 @@ main.addEventListener('contextmenu', ev => {
   if (ev.pointerType !== 'touch' && !longPressed) { clearTimeout(pressTimer); longPressed = true; itemSheet(+t.dataset.id); }
 });
 main.addEventListener('click', ev => {
-  const ld = ev.target.closest('.logo-drop'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
+  const ld = ev.target.closest('.logo-drop, .user-pic'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
   const ps = ev.target.closest('[data-pickshop]');
   if (ps) { prefs.shop = ps.dataset.pickshop; pricePanel = false; savePrefs(); return render(); }
@@ -639,5 +642,13 @@ if (!isSecureContext && !isApp()) {
     .then(() => installBar(`<a id="goInstall" href="${APP_URL}">📲 Zum Installieren hier tippen</a>`))
     .catch(e => dlog('install', { msg: 'https nicht erreichbar: ' + e }));
 }
+// Höhe von Kopfzeile und Preisknopf für den fixierten oberen Bereich
+const ro = new ResizeObserver(() => {
+  const h = document.querySelector('.top'), pb = document.getElementById('priceBar');
+  if (h) document.documentElement.style.setProperty('--hdr', h.offsetHeight + 'px');
+  if (pb) document.documentElement.style.setProperty('--pb', pb.offsetHeight + 'px');
+});
+ro.observe(document.querySelector('.top'));
+new MutationObserver(() => { const pb = document.getElementById('priceBar'); if (pb && !pb._ro) { pb._ro = 1; ro.observe(pb); } }).observe(document.getElementById('main'), { childList: true, subtree: true });
 render();
 live();
