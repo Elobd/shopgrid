@@ -303,7 +303,7 @@ function galMenu(btn) {
 }
 const SVG_GRID = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
 const SVG_ROWS = '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>';
-const SVG_ICON = '<span class="fi" style="--i:url(\'/icons/fa/apple-whole.svg\');width:16px;height:16px"></span>';
+const SVG_ICON = '<svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="4"/><path d="M17 3l4.5 8h-9z"/><rect x="3" y="14" width="7.5" height="7.5" rx="1.5"/><path d="M17.5 13.5c-2 0-3.5 1.6-3.5 3.6 0 2.4 3.5 4.9 3.5 4.9s3.5-2.5 3.5-4.9c0-2-1.5-3.6-3.5-3.6z"/></svg>';
 const SVG_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>';
 function listTools() {
   return `<div class="tools">

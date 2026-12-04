@@ -432,3 +432,22 @@ html, body { overscroll-behavior-y: contain; }
 .price-toggle + .meta { border-top: 1px solid var(--line); padding-top: 10px; }
 .euro-ico { width: 30px; height: 30px; border-radius: 9px; display: inline-grid; place-items: center; background: rgba(201,162,39,.16); color: #c9a227; font: 800 18px system-ui; }
 #priceBar[hidden] { display: none !important; }
+
+/* 1.0 Kopf der Einkaufsliste zweizeilig: große Überschrift, darunter große Knöpfe, feine Trennlinie */
+#listHead.list-head { flex-wrap: wrap; row-gap: 10px; column-gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); box-shadow: none; }
+#listHead.list-head h2 { flex: 1 1 100%; font-size: clamp(30px, 9vw, 40px); font-weight: 800; letter-spacing: -.5px; line-height: 1.05; }
+#listHead.list-head h2 .count { font-size: 17px; }
+#listHead .pshop-btn { flex: 1 1 0; min-width: 0; height: 50px; border-radius: 13px; padding: 0 10px 0 6px; gap: 6px; }
+#listHead .pshop-btn .shop-tag { font-size: 15px; padding: 7px 10px; border-radius: 9px; }
+#listHead .pshop-btn .caret { font-size: 14px; }
+#listHead .tools { gap: 6px; flex: none; }
+#listHead .seg.mini { padding: 3px; border-radius: 13px; }
+#listHead .seg.mini button { padding: 0; width: 44px; height: 44px; border-radius: 10px; }
+#listHead .seg.mini svg, #listHead .seg.mini .fi { width: 26px; height: 26px; }
+@media (max-width: 380px) { #listHead .seg.mini button { width: 38px; height: 40px; } #listHead .seg.mini svg { width: 22px; height: 22px; } }
+#listHead .pshop-btn { padding: 0 6px 0 5px; gap: 3px; }
+#listHead .pshop-btn .shop-tag { font-size: 14px; padding: 7px 6px; text-overflow: clip; }
+#listHead .pshop-btn .shop-tag.all { letter-spacing: -.2px; }
+#priceBar .price-btn { min-width: 0; }
+#priceBar .price-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#priceBar .price-btn b { flex: none; }
