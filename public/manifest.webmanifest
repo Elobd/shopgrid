@@ -4,8 +4,8 @@
   "description": "ShopGrid",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#2e6b60",
-  "theme_color": "#2e6b60",
+  "background_color": "#24353d",
+  "theme_color": "#24353d",
   "lang": "de",
   "icons": [
     {

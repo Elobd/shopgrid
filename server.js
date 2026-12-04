@@ -97,6 +97,19 @@ if (!db.prepare("SELECT value FROM meta WHERE key='icons_v3'").get()) {
   db.prepare("INSERT INTO meta (key, value) VALUES ('icons_v3', '1')").run();
 }
 
+// Strich-Icons (Bring-Stil): vorhandene Produkte umstellen – auch später hinzugekommene Icons
+{
+  const done = db.prepare("SELECT value FROM meta WHERE key='icons_ln'").get()?.value || '';
+  const sig = ICONS.LN.join(',');
+  if (done !== sig) {
+    for (const it of db.prepare("SELECT id, name, icon FROM items").all()) {
+      const ln = ICONS.lnFor(it.name);
+      if (ln && it.icon !== ln && !String(it.icon).startsWith('ln:')) db.prepare('UPDATE items SET icon = ? WHERE id = ?').run(ln, it.id);
+    }
+    db.prepare("INSERT INTO meta (key, value) VALUES ('icons_ln', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(sig);
+  }
+}
+
 let version = Date.now();
 const clients = new Set();
 function changed(by) {
@@ -132,7 +145,7 @@ function state() {
     build: BUILD,
     categories: catOrder(),
     cutout: { state: CUTOUT.status.state, queue: CUTOUT.status.queue, done: CUTOUT.status.done },
-    icons: ICONS.ALL,
+    icons: [...ICONS.LN.map(n => 'ln:' + n), ...ICONS.ALL.map(n => 'fa:' + n)],
     users: db.prepare('SELECT id, name, color, photo FROM users ORDER BY id').all(),
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),

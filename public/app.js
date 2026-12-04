@@ -155,7 +155,7 @@ function applyPrefs() {
   const dark = prefs.mode === 'dark' || (prefs.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   root.dataset.mode = dark ? 'dark' : 'light';
   root.dataset.tile = prefs.tile;
-  $('meta[name=theme-color]').content = THEMES[prefs.theme];
+  $('meta[name=theme-color]').content = '#24353d';
   const m = me && userById(me.id);
   $('#meBtn').textContent = m ? initial(m.name) : '?';
   $('#meBtn').style.cssText = `background-color:${m ? m.color : '#555'};${userPic(m)}`;
@@ -174,6 +174,7 @@ function toast(text, action, fn) {
 
 // ---------- Kacheln ----------
 function iconHTML(icon) {
+  if (String(icon).startsWith('ln:')) return `<span class="fi ln" style="--i:url('/icons/ln/${encodeURIComponent(icon.slice(3))}.svg')"></span>`;
   if (String(icon).startsWith('fa:')) return `<span class="fi" style="--i:url('/icons/fa/${encodeURIComponent(icon.slice(3))}.svg')"></span>`;
   return `<span class="emo">${esc(icon)}</span>`;
 }
@@ -398,6 +399,8 @@ function renderList(main) {
         : `<div class="grid">${listItems.map(x => tileHTML(x.it, { on: true, entry: x.e })).join('')}</div>`}</section>`;
     const recent = S.recent.map(r => itemById(r.item_id)).filter(i => i && !onList(i.id)).slice(0, 12);
     if (recent.length) html += section('recent', 'Zuletzt gekauft', recent.length, `<div class="grid">${recent.map(i => tileHTML(i)).join('')}</div>`);
+    const anyOpen = S.categories.some(c => !prefs.collapsed['cat:' + c]);
+    html += `<div class="cat-tools"><button data-allcats="${anyOpen ? 'zu' : 'auf'}">${anyOpen ? '▴ Alle Kategorien zuklappen' : '▾ Alle Kategorien aufklappen'}</button></div>`;
     for (const cat of S.categories) {
       const items = S.items.filter(i => i.category === cat && !onList(i.id));
       if (!items.length) continue;
@@ -493,7 +496,21 @@ function alexaCardHTML() {
 }
 
 // ---------- Detail-Sheet ----------
+// ---------- Zurück-Geste / Zurück-Taste schließt zuerst offene Fenster ----------
+const LAYERS = '.cam, .zoom-ov, .ask-ov';
+function layerOpened() { if (!(history.state && history.state.sg)) history.pushState({ sg: 1 }, ''); }
+function anyLayer() { return !!document.querySelector(LAYERS) || !$('#sheetWrap').hidden || pshopMenu; }
+function layerClosedByUI() { setTimeout(() => { if (!anyLayer() && history.state && history.state.sg) history.back(); }, 0); }
+addEventListener('popstate', () => {
+  const top = [...document.querySelectorAll(LAYERS)].pop();
+  if (top) { top.classList.contains('cam') ? top.querySelector('.cam-x').click() : top.remove(); }
+  else if (!$('#sheetWrap').hidden) closeSheet(true);
+  else if (pshopMenu) { pshopMenu = false; render(); }
+  if (anyLayer()) history.pushState({ sg: 1 }, '');
+});
+new MutationObserver(ms => { if (anyLayer()) layerOpened(); else if (ms.some(m => m.removedNodes.length)) layerClosedByUI(); }).observe(document.body, { childList: true });
 function openSheet(html) {
+  layerOpened();
   $('#sheetWrap').dataset.force = '';
   $('#sheet').innerHTML = `<div class="grab" title="Schließen"></div><button class="sheet-x" title="Schließen" aria-label="Schließen">✕</button>${html}`;
   $('#sheet .sheet-x').onclick = () => closeSheet();
@@ -610,7 +627,7 @@ function sortSheet() {
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
   $('#sheet [data-sortdone]').onclick = () => { closeSheet(); render(); };
 }
-function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; sheetItem = null; }
+function closeSheet(fromBack) { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; sheetItem = null; if (!fromBack) layerClosedByUI(); }
 
 function itemSheet(id) {
   const it = itemById(id); if (!it) return;
@@ -631,7 +648,7 @@ function itemSheet(id) {
         <input class="pe-price" data-pshop="${sh.id}" inputmode="decimal" placeholder="€" value="${pr.price != null ? String(pr.price.toFixed(2)).replace('.', ',') : ''}">
         <input class="pe-prod${pr.source === 'auto' ? ' auto' : ''}" data-pprod="${sh.id}" placeholder="${pr.source === 'auto' ? 'nicht gefunden – selbst eintragen' : 'Produkt, z. B. Milfina Vollmilch 1 l'}" value="${esc(pr.product || '')}" title="${pr.source === 'auto' ? 'automatisch gefunden' : 'selbst eingetragen'}">
       </div>`; }).join('')}</div></div>
-    <div class="field"><span>Icon</span><div class="icon-picks">${(S.icons || []).map(n => `<button type="button" data-icon="fa:${n}" class="${it.icon === 'fa:' + n ? 'on' : ''}">${iconHTML('fa:' + n)}</button>`).join('')}</div></div>
+    <div class="field"><span>Icon</span><div class="icon-picks">${(S.icons || []).map(n => `<button type="button" data-icon="${n}" class="${it.icon === n ? 'on' : ''}">${iconHTML(n)}</button>`).join('')}</div></div>
     <div class="actions">
       <button class="btn primary wide" data-save>${e ? 'Speichern' : 'Speichern & auf die Liste'}</button>
       ${e ? '<button class="btn wide" data-check>✓ Abhaken (gekauft)</button>' : ''}
@@ -818,9 +835,9 @@ main.addEventListener('click', ev => {
   const z = ev.target.closest('[data-zoom]'); if (z) { ev.stopPropagation(); return zoomPhoto(z); }
   const ld = ev.target.closest('.logo-drop, .user-pic'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
   if (ev.target.closest('[data-sortcats]')) return sortSheet();
-  if (ev.target.closest('[data-pshopmenu]')) { pshopMenu = !pshopMenu; return render(); }
+  if (ev.target.closest('[data-pshopmenu]')) { pshopMenu = !pshopMenu; pshopMenu ? layerOpened() : layerClosedByUI(); return render(); }
   const psb = ev.target.closest('[data-pshop]');
-  if (psb) { prefs.pshop = psb.dataset.pshop; pshopMenu = false; if (prefs.pshop) prefs.view = 'photo'; savePrefs(); return render(); }
+  if (psb) { prefs.pshop = psb.dataset.pshop; pshopMenu = false; layerClosedByUI(); if (prefs.pshop) prefs.view = 'photo'; savePrefs(); return render(); }
   const gal = ev.target.closest('[data-gallery]'); if (gal) { ev.stopPropagation(); return gallerySheet(+gal.dataset.gallery); }
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
   const ps = ev.target.closest('[data-pickshop]');
@@ -833,6 +850,8 @@ main.addEventListener('click', ev => {
     if (query) { addItem(id); query = ''; render(); return; }
     return onList(id) ? checkOff(id) : addItem(id);
   }
+  const ac = ev.target.closest('[data-allcats]');
+  if (ac) { const zu = ac.dataset.allcats === 'zu'; for (const c of [...S.categories, '?']) prefs.collapsed['cat:' + c] = zu; savePrefs(); return render(); }
   const h = ev.target.closest('[data-collapse]');
   if (h) { const key = h.parentElement.dataset.key; prefs.collapsed[key] = !prefs.collapsed[key]; savePrefs(); h.parentElement.classList.toggle('collapsed'); return; }
   const th = ev.target.closest('[data-theme]'); if (th) { prefs.theme = th.dataset.theme; savePrefs(); return render(); }

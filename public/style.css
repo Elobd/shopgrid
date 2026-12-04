@@ -393,3 +393,13 @@ html, body { overscroll-behavior-y: contain; }
 .pshop-grid button.logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .pshop-grid button.logo .shop-tag { width: 100%; }
 .pshop-grid button.logo.on { box-shadow: 0 0 0 3px var(--accent); }
+/* 0.9.8 Kategorie-Köpfe als Feld, Alle zuklappen, Logo-Größen */
+.section:not([data-key="list"]) > .section-head[data-collapse] { background: rgba(255,255,255,.09); border-radius: 12px; padding: 12px 14px; margin: 6px 0 8px; align-items: center; }
+:root[data-mode="light"] .section:not([data-key="list"]) > .section-head[data-collapse] { background: #e4e8e8; }
+.section-head[data-collapse] h2 { font-size: 17.5px; }
+.section.collapsed > .section-head[data-collapse] { margin-bottom: 2px; }
+.cat-tools { display: flex; justify-content: flex-end; padding: 4px 2px 0; }
+.cat-tools button { border: 0; background: none; color: var(--muted); font: 600 13.5px system-ui; padding: 8px 4px; cursor: pointer; }
+.pshop-grid button.logo[data-pshop="billa"] img { max-height: 62%; }
+.pshop-grid button.logo[data-pshop="billa-plus"] img { transform: scale(1.18); }
+.fi.ln { transform: scale(1.3); }
