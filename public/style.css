@@ -275,3 +275,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #installBar { bottom: calc(140px + env(safe-area-inset-bottom)); }
 .tabs { height: calc(58px + env(safe-area-inset-bottom)); align-items: stretch; }
 .tabs button { justify-content: center; }
+/* 0.9.1 Kacheln wie Bring: schmale Fugen, nur die äußeren Ecken des Blocks abgerundet */
+.grid { gap: 3px; border-radius: 16px; overflow: hidden; }
+.tile { border-radius: 0; box-shadow: none; }
+.tile:active { transform: none; filter: brightness(.9); }
+.tile .ico .fi { width: calc(var(--tile-size) * .4); height: calc(var(--tile-size) * .4); }
+.tile .nm { font-size: 13px; }
