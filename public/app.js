@@ -283,13 +283,17 @@ function comingCard(icon, title, text) {
 
 function renderList(main) {
   if (!$('#addForm', main)) {
-    main.innerHTML = `<div id="priceBar"></div><div class="search"><form id="addForm" autocomplete="off">
+    main.innerHTML = `<div id="stickyTop"><div id="priceBar"></div><div id="listHead" class="section-head list-head"></div></div><div class="search"><form id="addForm" autocomplete="off">
       <input id="q" type="search" enterkeyhint="done" placeholder="Hinzufügen, z. B. Käse und Eier">
       <button type="submit">+</button></form></div><div id="inner"></div>`;
   }
   const q = $('#q', main); if (q.value !== query) q.value = query;
   $('#priceBar', main).innerHTML = priceBtnHTML() + (pricePanel ? pricePanelHTML() : '');
   const listItems = S.list.map(e => ({ e, it: itemById(e.item_id) })).filter(x => x.it);
+  const lh = $('#listHead', main);
+  lh.hidden = !!query.trim();
+  lh.innerHTML = `<h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}`;
+  const before = flipBefore(main);
   let html = '';
 
   if (query.trim()) {
@@ -299,7 +303,7 @@ function renderList(main) {
     html += section('search', 'Suche', hits.length, `<div class="grid">${hits.map(i => tileHTML(i, { on: !!onList(i.id), entry: onList(i.id) })).join('')}
       ${exact ? '' : `<button class="tile new" data-new="1"><div class="ico">＋</div><div class="nm">${esc(query.trim())}</div></button>`}</div>`, false);
   } else {
-    html += `<section class="section" data-key="list"><div class="section-head list-head"><h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}</div>
+    html += `<section class="section" data-key="list">
 
       ${!listItems.length ? `<div class="empty">Alles erledigt ✓<br>Tippe unten auf ein Produkt oder sag „Alexa, setze … auf die Einkaufsliste“.</div>`
         : prefs.layout === 'rows' ? `<div class="rows">${listItems.map(x => rowHTML(x.it, x.e)).join('')}</div>`
@@ -315,6 +319,43 @@ function renderList(main) {
     if (other.length) html += section('cat:?', 'Weitere', other.length, `<div class="grid">${other.map(i => tileHTML(i)).join('')}</div>`);
   }
   $('#inner', main).innerHTML = html;
+  flipAfter(main, before);
+}
+
+// ---------- Animation: Produkt wandert in die Liste bzw. zurück (wie bei Bring) ----------
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+function flipBefore(main) {
+  const m = new Map();
+  main.querySelectorAll('#inner .tile[data-id], #inner .rowitem[data-id]').forEach(el => {
+    const r = el.getBoundingClientRect(); if (r.width) m.set(el.dataset.id, { r, key: el.closest('section')?.dataset.key });
+  });
+  return m;
+}
+function flipAfter(main, before) {
+  if (REDUCED.matches || !before.size) return;
+  const moves = [];
+  main.querySelectorAll('#inner .tile[data-id], #inner .rowitem[data-id]').forEach(el => {
+    const p = before.get(el.dataset.id); if (!p || p.key === el.closest('section')?.dataset.key) return; // nur Wechsel Liste ↔ Kategorie
+    const a = p.r, b = el.getBoundingClientRect(); if (!b.width) return;
+    moves.push({ el, a, b });
+  });
+  if (!moves.length || moves.length > 8) return; // nur bei einzelnen Änderungen, nicht beim Neuladen
+  // nur die Kacheln fliegen lassen, die die Liste betreten oder verlassen haben
+  for (const { el, a, b } of moves) {
+    const ghost = el.cloneNode(true);
+    Object.assign(ghost.style, { position: 'fixed', left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px',
+      margin: 0, zIndex: 25, pointerEvents: 'none', borderRadius: '12px', boxShadow: '0 8px 20px rgba(0,0,0,.35)' });
+    document.body.appendChild(ghost);
+    el.style.visibility = 'hidden';
+    const dx = a.left - b.left, dy = a.top - b.top;
+    const anim = ghost.animate([
+      { transform: `translate(${dx}px, ${dy}px) scale(1)` },
+      { transform: `translate(${dx * .5}px, ${dy * .5}px) scale(1.08)`, offset: .5 },
+      { transform: 'translate(0, 0) scale(1)' }
+    ], { duration: 420, easing: 'cubic-bezier(.25,.8,.25,1)' });
+    const done = () => { ghost.remove(); el.style.visibility = ''; };
+    anim.onfinish = done; anim.oncancel = done;
+  }
 }
 
 function userPic(u) { return u && u.photo ? `background-image:url('/photos/${encodeURIComponent(u.photo)}');background-size:cover;background-position:center;color:transparent;` : ''; }
