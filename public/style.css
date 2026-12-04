@@ -414,3 +414,14 @@ html, body { overscroll-behavior-y: contain; }
 .ih-key { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 7px; background: rgba(127,127,127,.22); font-weight: 800; vertical-align: middle; }
 .sheet .btn.block + .btn.block, .sheet .btn.block + .ih { margin-top: 10px; }
 #installBar { z-index: 45; }
+
+/* 0.9.9 Installierte App: keine Kopfzeile – Preis-Balken ganz oben (scrollt mit), nur „Einkaufsliste“ bleibt hängen */
+@media (display-mode: standalone) and (pointer: coarse) {
+  .top { display: none; }
+  #stickyTop { display: contents; }
+  #priceBar { padding: calc(12px + env(safe-area-inset-top)) 12px 2px; }
+  #priceBar .price-btn { padding: 14px 14px; border-radius: 12px; font-size: 17.5px; min-height: 52px; }
+  #priceBar .price-btn span { font-size: 11px; white-space: nowrap; }
+  #listHead { position: sticky; top: 0; z-index: 14; background: var(--bg); padding-top: calc(12px + env(safe-area-inset-top));
+    box-shadow: 0 10px 12px -10px rgba(0,0,0,.35); }
+}
