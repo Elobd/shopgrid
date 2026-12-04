@@ -22,7 +22,7 @@ let prefs = Object.assign({ view: 'icon', layout: 'grid', theme: 'Grün', mode: 
 if (!THEMES[prefs.theme]) prefs.theme = 'Grün';
 let me = store.get('sg_user', null);
 let outbox = (Array.isArray(store.get('sg_outbox', [])) ? store.get('sg_outbox', []) : []).filter(o => o && typeof o.method === 'string' && typeof o.url === 'string');
-let tab = 'list', query = '', loadedBuild = null, pricePanel = false;
+let tab = 'list', query = '', loadedBuild = null, pricePanel = false, pshopMenu = false;
 
 // ---------- Diagnose (meldet Fehler an die NAS) ----------
 const dlog = (kind, data) => { try { navigator.sendBeacon ? navigator.sendBeacon('/api/clientlog', new Blob([JSON.stringify({ kind, ...data })], { type: 'application/json' }))
@@ -178,9 +178,13 @@ function iconHTML(icon) {
   return `<span class="emo">${esc(icon)}</span>`;
 }
 // Foto: zuerst die Packung des gewählten Supermarkts, sonst das allgemeine Foto
+// Fotos eines Produkts in der Raster-Reihenfolge (Hofer, Lidl, Spar, Penny, Billa, Billa Plus)
+function photosOf(it) {
+  return GAL_SHOPS.map(g => priceRow(it.id, g[0])).filter(p => p && p.photo).map(p => p.photo);
+}
 function picOf(it) {
-  const sh = selectedShop(), pr = sh && priceRow(it.id, sh.id);
-  return pr && pr.photo ? pr.photo : it.photo;
+  if (prefs.pshop) { const pr = priceRow(it.id, prefs.pshop); return pr && pr.photo ? pr.photo : null; }
+  return photosOf(it)[0] || it.photo;
 }
 const photoUrl = it => `/photos/${encodeURIComponent(picOf(it))}`;
 function priceTag(item, entry) {
@@ -197,14 +201,33 @@ function cheapHTML(itemId) {
   const sh = cheapestShop(itemId); if (!sh) return '';
   return `<span class="cheap" title="Am günstigsten bei ${esc(sh.name)}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : esc(sh.name.slice(0, 2))}</span>`;
 }
+// Lange Namen an der Wortfuge trennen (Roggen-mischbrot statt Roggenmischbro-t)
+const PARTS = ['brot','brötchen','gebäck','milch','käse','wurst','fleisch','fisch','saft','tee','kaffee','mehl','zucker','salz','öl','essig','sauce','soße','creme','butter','joghurt','topfen','obers','sahne','eis','nudeln','reis','tomaten','paradeiser','gemüse','obst','salat','beeren','äpfel','apfel','birnen','kartoffeln','erdäpfel','zwiebeln','pulver','streifen','schnitzel','schinken','speck','würstel','würste','chips','riegel','schokolade','kekse','kuchen','torte','müsli','flocken','mischung','mus','mark','paste','pesto','tücher','papier','folie','beutel','tabs','mittel','spray','gel','shampoo','seife','creme','windeln','nahrung','brei','wasser','limo','bier','wein','sirup','mischbrot','semmel','semmeln','kipferl','weckerl','stange','sticks','scheiben','würfel','filet','faschiertes','hendl','huhn','pute','rind','schwein','lachs','thunfisch','bohnen','erbsen','linsen','mais','gurken','karotten','paprika','zucchini','pilze','champignons','kräuter','gewürz','pfeffer','senf','ketchup','mayonnaise','dressing','marmelade','honig','aufstrich','drink','getränk','schnitten','blätter','teig','hefe','germ'];
+const PARTSET = new Set(PARTS);
+function hyph(name) {
+  return String(name).split(' ').map(w => {
+    if (w.length < 10) return esc(w);
+    const lw = w.toLowerCase(); let best = -1;
+    for (let i = 3; i <= lw.length - 3; i++) {
+      const rest = lw.slice(i);
+      if (PARTSET.has(rest) || (S.items || []).some(x => x.name.toLowerCase() === rest)) { if (best < 0 || Math.abs(i - lw.length / 2) < Math.abs(best - lw.length / 2)) best = i; }
+    }
+    return best > 0 ? esc(w.slice(0, best)) + '&shy;' + esc(w.slice(best)) : esc(w);
+  }).join(' ');
+}
+function collageHTML(item) {
+  const ph = photosOf(item); if (!ph.length && item.photo) ph.push(item.photo);
+  const n = Math.min(ph.length, 4);
+  return `<div class="pic collage n${n}">${ph.slice(0, 4).map(f => `<span style="background-image:url('/photos/${encodeURIComponent(f)}')"></span>`).join('')}</div>`;
+}
 function tileHTML(item, { on, ghost, entry } = {}) {
   const showPic = prefs.view === 'photo' && picOf(item);
   const who = entry && entry.added_by && userById(entry.added_by);
   return `<button class="tile${on ? ' on' : ''}${ghost ? ' ghost' : ''}${showPic ? ' has-pic' : ''}" data-id="${item.id}">
-    ${showPic ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : `<div class="ico">${iconHTML(item.icon)}</div>`}
-    <div class="nm">${esc(item.name)}</div>
+    ${showPic ? (prefs.pshop ? `<div class="pic" style="background-image:url('${photoUrl(item)}')"></div>` : collageHTML(item)) : `<div class="ico">${iconHTML(item.icon)}</div>`}
+    <div class="nm">${hyph(item.name)}</div>
     ${entry && entry.spec ? `<div class="sp">${esc(entry.spec)}</div>` : ''}
-    ${!showPic && hasPhotos(item) ? `<span class="pic-hint" title="Fotos vorhanden">${SVG_CAM}</span>` : ''}
+    ${hasPhotos(item) ? `<span class="pic-hint" data-gallery="${item.id}" title="Fotos ansehen">${SVG_CAM}</span>` : ''}
     ${on ? cheapHTML(item.id) : ''}
   </button>`;
 }
@@ -215,7 +238,7 @@ function rowHTML(item, entry) {
   const pic = picOf(item);
   return `<button class="rowitem" data-id="${item.id}">
     <span class="ri">${iconHTML(item.icon)}</span>
-    ${pic ? `<span class="rphoto" data-zoom="${photoUrl(item)}" title="Foto ansehen">${SVG_CAM}</span>` : ''}
+    ${hasPhotos(item) ? `<span class="rphoto" ${pic && prefs.pshop ? `data-zoom="${photoUrl(item)}"` : `data-gallery="${item.id}"`} title="Foto ansehen">${SVG_CAM}</span>` : ''}
     <span class="rn">${esc(item.name)}${entry && entry.spec ? `<small>${esc(entry.spec)}</small>` : ''}</span>
     ${pt ? `<span class="rp">${pt}</span>` : ''}${cheapHTML(item.id)}
   </button>`;
@@ -229,8 +252,12 @@ const GAL_SHOPS = [
   ['spar', 'Spar', '#e2001a', '#fff', '#00843d'],
   ['penny', 'Penny', '#cd1414', '#fff', '#cd1414'],
   ['billa', 'Billa', '#e30613', '#ffe500', '#e30613'],
-  ['billa-plus', 'Billa Plus', '#ffe500', '#e30613', '#e30613'],
+  ['billa-plus', 'Billa Plus', '#ffe500', '#00843d', 'transparent'],
 ];
+function shopTag(id, cls = '') {
+  const g = GAL_SHOPS.find(x => x[0] === id); if (!g) return '';
+  return `<span class="shop-tag ${cls}" style="background:${g[2]};color:${g[3]};box-shadow:inset 0 0 0 2px ${g[4]}">${g[1]}</span>`;
+}
 function galleryHTML(it) {
   return `<div class="gallery">${GAL_SHOPS.map(([id, name, bg, fg, bd]) => {
     const pr = priceRow(it.id, id), ph = pr && pr.photo, url = ph ? `/photos/${encodeURIComponent(ph)}` : '';
@@ -238,6 +265,13 @@ function galleryHTML(it) {
       <button type="button" class="gal-pic price-pic${ph ? ' has' : ''}" data-item="${it.id}" data-shop="${id}" ${ph ? `data-zoom="${url}" style="background-image:url('${url}')"` : ''} title="${ph ? 'Antippen: groß ansehen · lange drücken: ändern' : 'Antippen: Foto aufnehmen · am PC: Bild hierher ziehen'}">${ph ? '' : `${SVG_CAM}<small>kein Foto</small>`}</button>
       <span class="shop-tag" style="background:${bg};color:${fg};box-shadow:inset 0 0 0 2px ${bd}">${name}</span>
     </div>`; }).join('')}</div>`;
+}
+function gallerySheet(id) {
+  const it = itemById(id); if (!it) return;
+  openSheet(`<h2>${esc(it.name)}</h2><p class="meta">Fotos je Supermarkt · antippen = groß ansehen · leeres Feld = Foto aufnehmen</p>
+    ${galleryHTML(it)}<button class="btn block" style="margin-top:14px" data-editit>Produkt bearbeiten</button>`);
+  sheetItem = id;
+  $('#sheet [data-editit]').onclick = () => itemSheet(id);
 }
 // Ja/Nein-Abfrage im App-Stil
 function askYesNo(text) {
@@ -260,7 +294,7 @@ function galMenu(btn) {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a && e.target !== ov) return;
     ov.remove();
     if (a === 'zoom') zoomPhoto(btn);
-    if (a === 'new') pickPhoto(targetOf(btn));
+    if (a === 'new') openCamera(+btn.dataset.item, btn.dataset.shop);
     if (a === 'del' && await askYesNo('Dieses Foto wirklich löschen?')) {
       await send('DELETE', `/api/prices/${btn.dataset.item}/${btn.dataset.shop}/photo`); await refresh(); itemSheet(+btn.dataset.item);
     }
@@ -342,7 +376,10 @@ function renderList(main) {
     .sort((a, b) => catIdx(a.it.category) - catIdx(b.it.category)); // Liste in Laden-Reihenfolge
   const lh = $('#listHead', main);
   lh.hidden = !!query.trim();
-  lh.innerHTML = `<h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>${listTools()}`;
+  lh.innerHTML = `<h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>
+    <button class="pshop-btn" data-pshopmenu title="Supermarkt für die Fotos">${prefs.pshop ? shopTag(prefs.pshop) : '<span class="shop-tag all">Alle Märkte</span>'}<span class="caret">▾</span></button>
+    ${listTools()}
+    ${pshopMenu ? `<div class="pshop-menu"><button data-pshop="" class="${!prefs.pshop ? 'on' : ''}"><span class="shop-tag all">Alle Supermärkte</span><small>Fotos als Collage</small></button>${GAL_SHOPS.map(g => `<button data-pshop="${g[0]}" class="${prefs.pshop === g[0] ? 'on' : ''}">${shopTag(g[0])}</button>`).join('')}</div>` : ''}`;
   const before = flipBefore(main);
   let html = '';
 
@@ -377,18 +414,26 @@ const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
 function flipBefore(main) {
   const m = new Map();
   main.querySelectorAll('#inner .tile[data-id], #inner .rowitem[data-id]').forEach(el => {
-    const r = el.getBoundingClientRect(); if (r.width) m.set(el.dataset.id, { r, key: el.closest('section')?.dataset.key });
+    const r = el.getBoundingClientRect(); if (!r.width) return;
+    const k = el.closest('section')?.dataset.key; if (!m.has(el.dataset.id)) m.set(el.dataset.id, []); m.get(el.dataset.id).push({ r, key: k });
   });
   return m;
 }
 function flipAfter(main, before) {
   if (REDUCED.matches || !before.size) return;
   const moves = [];
+  const after = new Map();
   main.querySelectorAll('#inner .tile[data-id], #inner .rowitem[data-id]').forEach(el => {
-    const p = before.get(el.dataset.id); if (!p || p.key === el.closest('section')?.dataset.key) return; // nur Wechsel Liste ↔ Kategorie
-    const a = p.r, b = el.getBoundingClientRect(); if (!b.width) return;
-    moves.push({ el, a, b });
+    const id = el.dataset.id; if (!after.has(id)) after.set(id, []); after.get(id).push({ el, key: el.closest('section')?.dataset.key });
   });
+  for (const [id, now] of after) {
+    const was = before.get(id); if (!was) continue;
+    const gone = was.filter(w => !now.some(n => n.key === w.key));   // Platz, den das Produkt verlassen hat
+    const fresh = now.filter(n => !was.some(w => w.key === n.key));  // Platz, an dem es neu auftaucht
+    if (gone.length !== 1 || fresh.length !== 1) continue;
+    const b = fresh[0].el.getBoundingClientRect(); if (!b.width) continue;
+    moves.push({ el: fresh[0].el, a: gone[0].r, b });
+  }
   if (!moves.length || moves.length > 8) return; // nur bei einzelnen Änderungen, nicht beim Neuladen
   // nur die Kacheln fliegen lassen, die die Liste betreten oder verlassen haben
   for (const { el, a, b } of moves) {
@@ -423,10 +468,10 @@ function renderSettings(main) {
     <div class="card"><h3>Personen</h3>${users || '<p>Noch niemand angelegt.</p>'}
       <div class="row"><span>Meine Farbe</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
       <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
-    ${alexaCardHTML()}
     <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
+    ${alexaCardHTML()}
     <div class="card"><h3>Über ShopGrid</h3><p>Version 0.9 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
@@ -449,10 +494,66 @@ function alexaCardHTML() {
 // ---------- Detail-Sheet ----------
 function openSheet(html) {
   $('#sheetWrap').dataset.force = '';
-  $('#sheet').innerHTML = `<div class="grab" title="Schließen"></div>${html}`;
+  $('#sheet').innerHTML = `<div class="grab" title="Schließen"></div><button class="sheet-x" title="Schließen" aria-label="Schließen">✕</button>${html}`;
+  $('#sheet .sheet-x').onclick = () => closeSheet();
   $('#sheetWrap').hidden = false;
   $('#sheet .grab').onclick = () => { if (!$('#sheetWrap').dataset.force) closeSheet(); };
 }
+// ---------- Kamera mit quadratischem Ausschnitt ----------
+async function openCamera(itemId, shopId) {
+  const it = itemById(itemId); if (!it) return;
+  let shop = shopId, stream = null;
+  const ov = document.createElement('div'); ov.className = 'cam';
+  const logos = () => GAL_SHOPS.map(g => { const sh = shopById(g[0]);
+    return `<button class="cam-logo${g[0] === shop ? ' on' : ''}" data-camshop="${g[0]}">${sh && sh.logo ? `<img src="${logoUrl(sh)}" alt="${g[1]}">` : shopTag(g[0])}</button>`; }).join('');
+  ov.innerHTML = `<button class="cam-x" aria-label="Schließen">✕</button>
+    <div class="cam-title">${esc(it.name)}</div>
+    <div class="cam-view"><video playsinline muted autoplay></video><div class="cam-msg">Kamera wird gestartet …</div></div>
+    <div class="cam-logos">${logos()}</div>
+    <div class="cam-bar"><button class="cam-gal" title="Aus der Galerie">🖼️</button><button class="cam-shot" aria-label="Foto aufnehmen"></button><span style="width:52px"></span></div>`;
+  document.body.appendChild(ov);
+  const video = ov.querySelector('video'), msg = ov.querySelector('.cam-msg');
+  const close = () => { if (stream) stream.getTracks().forEach(t => t.stop()); ov.remove(); };
+  const save = async blob => {
+    const target = { url: `/api/prices/${itemId}/${shop}/photo`, keepSheet: itemId };
+    close(); toast('Foto wird gespeichert …');
+    try { await req('POST', target.url, undefined, blob); photoDone(target); } catch { toast('Foto konnte nicht gespeichert werden'); }
+  };
+  ov.onclick = async e => {
+    if (e.target.closest('.cam-x')) return close();
+    const l = e.target.closest('[data-camshop]');
+    if (l) { shop = l.dataset.camshop; ov.querySelectorAll('.cam-logo').forEach(x => x.classList.toggle('on', x === l)); return; }
+    if (e.target.closest('.cam-gal')) {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+      inp.onchange = async () => { const f = inp.files[0]; if (f) save(await squareBlob(await createImageBitmap(f))); };
+      return inp.click();
+    }
+    if (e.target.closest('.cam-shot')) {
+      if (!stream) { // ohne Live-Kamera: Handy-Kamera öffnen, danach quadratisch zuschneiden
+        const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
+        inp.onchange = async () => { const f = inp.files[0]; if (f) save(await squareBlob(await createImageBitmap(f))); };
+        return inp.click();
+      }
+      ov.classList.add('flash'); save(await squareBlob(video));
+    }
+  };
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('keine Live-Kamera');
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1920 } }, audio: false });
+    video.srcObject = stream; msg.remove();
+  } catch {
+    msg.textContent = 'Auslöser antippen – das Foto wird danach automatisch quadratisch zugeschnitten.';
+  }
+}
+// Mittiges Quadrat ausschneiden (Video oder Bild) → JPEG
+async function squareBlob(src) {
+  const w = src.videoWidth || src.width, h = src.videoHeight || src.height, side = Math.min(w, h);
+  const out = Math.min(1024, side);
+  const c = document.createElement('canvas'); c.width = c.height = out;
+  c.getContext('2d').drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, out, out);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
+}
+
 // ---------- Foto groß anzeigen (wächst aus dem Vorschaubild heraus) ----------
 function zoomPhoto(thumb) {
   const a = thumb.getBoundingClientRect();
@@ -716,6 +817,10 @@ main.addEventListener('click', ev => {
   const z = ev.target.closest('[data-zoom]'); if (z) { ev.stopPropagation(); return zoomPhoto(z); }
   const ld = ev.target.closest('.logo-drop, .user-pic'); if (ld) { ev.stopPropagation(); return pickPhoto(targetOf(ld)); }
   if (ev.target.closest('[data-sortcats]')) return sortSheet();
+  if (ev.target.closest('[data-pshopmenu]')) { pshopMenu = !pshopMenu; return render(); }
+  const psb = ev.target.closest('[data-pshop]');
+  if (psb) { prefs.pshop = psb.dataset.pshop; pshopMenu = false; if (prefs.pshop) prefs.view = 'photo'; savePrefs(); return render(); }
+  const gal = ev.target.closest('[data-gallery]'); if (gal) { ev.stopPropagation(); return gallerySheet(+gal.dataset.gallery); }
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
   const ps = ev.target.closest('[data-pickshop]');
   if (ps) { prefs.shop = ps.dataset.pickshop; pricePanel = false; savePrefs(); return render(); }
@@ -753,7 +858,7 @@ $('#sheet').addEventListener('contextmenu', ev => { const b = ev.target.closest(
 $('#sheet').addEventListener('click', ev => {
   const b = ev.target.closest('.price-pic'); if (!b) return;
   if (galLong) { galLong = false; return; }
-  if (b.dataset.zoom) zoomPhoto(b); else pickPhoto(targetOf(b));
+  if (b.dataset.zoom) zoomPhoto(b); else openCamera(+b.dataset.item, b.dataset.shop);
 });
 $('#shopBadge').onclick = () => { tab = 'list'; query = ''; pricePanel = true; render(); scrollTo(0, 0); };
 main.addEventListener('input', ev => {
@@ -781,6 +886,7 @@ function installBar(html) {
 }
 addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); installEvt = e;
+  if (!matchMedia('(pointer: coarse)').matches || store.get('sg_noinstall', false)) return; // am PC nicht anzeigen
   dlog('install', { msg: 'bereit' });
   installBar(`<button id="doInstall">📲 ShopGrid als App installieren</button><button class="x" id="noInstall">✕</button>`);
 });
@@ -790,9 +896,9 @@ document.addEventListener('click', async e => {
     installEvt.prompt(); const r = await installEvt.userChoice; dlog('install', { msg: r.outcome });
     installEvt = null; installBar('');
   }
-  if (e.target.id === 'noInstall') installBar('');
+  if (e.target.id === 'noInstall') { installBar(''); store.set('sg_noinstall', true); }
 });
-if (!isSecureContext && !isApp()) {
+if (!isSecureContext && !isApp() && matchMedia('(pointer: coarse)').matches) {
   // Diese Adresse (http/IP) kann nicht installiert werden → zur installierbaren Adresse wechseln
   fetch(APP_URL + 'api/health', { signal: AbortSignal.timeout(6000) }).then(r => r.json())
     .then(j => { if (!j.ok) throw new Error('falsche Antwort'); })

@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { parseSpoken } = require('./lib/parse');
 const { SEED, CATEGORIES } = require('./lib/seed');
+const CUTOUT = require('./lib/cutout');
 const ICONS = require('./lib/icons');
 const updater = require('./lib/updater');
 const PRICES = require('./lib/prices');
@@ -130,6 +131,7 @@ function state() {
     version,
     build: BUILD,
     categories: catOrder(),
+    cutout: { state: CUTOUT.status.state, queue: CUTOUT.status.queue, done: CUTOUT.status.done },
     icons: ICONS.ALL,
     users: db.prepare('SELECT id, name, color, photo FROM users ORDER BY id').all(),
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
@@ -247,7 +249,7 @@ async function runPhotoQueue() {
       if (buf.length > 4e6) continue;
       const file = saveImage(buf, type, `${id}-${shop}`);
       if (row.photo) rmImage(row.photo);
-      db.prepare('UPDATE prices SET photo = ?, photo_src = ? WHERE item_id = ? AND shop = ?').run(file, url, id, shop);
+      db.prepare('UPDATE prices SET photo = ?, photo_src = ? WHERE item_id = ? AND shop = ?').run(file, url, id, shop); queueCutout('prices', file);
       any = true;
     } catch {}
     await new Promise(r => setTimeout(r, 800)); // höflich: nicht zu schnell hintereinander
@@ -353,6 +355,7 @@ async function api(req, res, url) {
     if (m === 'POST' || m === 'PUT') {
       let file; try { file = await imageFromRequest(req, String(id)); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
       rmImage(it.photo); db.prepare('UPDATE items SET photo = ? WHERE id = ?').run(file, id);
+      queueCutout('items', file);
       changed(); return send(res, 200, { photo: file });
     }
     if (m === 'DELETE') {
@@ -411,6 +414,7 @@ async function api(req, res, url) {
       else {
         let file; try { file = await imageFromRequest(req, `${id}-${shop}`); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
         rmImage(row.photo); db.prepare('UPDATE prices SET photo = ?, photo_src = NULL WHERE item_id = ? AND shop = ?').run(file, id, shop);
+        queueCutout('prices', file);
       }
       changed(); return send(res, 200, { ok: true });
     }
@@ -486,6 +490,17 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => console.log(`ShopGrid (${BUILD}) läuft auf Port ${PORT}`));
 updater.start();
 PRICES.start(() => { autoPrices(); changed(); });
+
+// KI-Freistellen: neue Fotos sofort, vorhandene Fotos beim Start nachholen
+function queueCutout(table, file) {
+  CUTOUT.add(file, out => db.prepare(`UPDATE ${table === 'items' ? 'items' : 'prices'} SET photo = ? WHERE photo = ?`).run(out, file).changes > 0);
+}
+CUTOUT.start(PHOTOS, () => changed());
+setTimeout(async () => {
+  if (!(await CUTOUT.ping())) return;
+  for (const r of db.prepare('SELECT photo FROM items WHERE photo IS NOT NULL').all()) queueCutout('items', r.photo);
+  for (const r of db.prepare('SELECT photo FROM prices WHERE photo IS NOT NULL').all()) queueCutout('prices', r.photo);
+}, 30000);
 // Alexa: gesagte Einträge wie getippte behandeln ("Käse und Eier" -> zwei Produkte)
 let alexaState = '';
 ALEXA.start(DATA, texts => {

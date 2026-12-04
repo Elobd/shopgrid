@@ -338,3 +338,49 @@ body { background: var(--bg); }
 .gal-pic { width: 100%; min-height: 0; padding: 0; }
 .gallery .gal-pic { height: auto !important; aspect-ratio: 1 / 1 !important; width: 100% !important; }
 .gallery .gal-pic { border: 0 !important; }
+/* 0.9.6 Foto-Supermarkt, Collage, Kamera, Schließen-X, Silbentrennung */
+html, body { overscroll-behavior-y: contain; }
+.tile .nm { hyphens: auto; -webkit-hyphens: auto; overflow-wrap: normal; word-break: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.15; }
+#listHead { position: relative; }
+.pshop-btn { flex: 1 1 auto; min-width: 0; height: 32px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 3px; border: 0; border-radius: 9px; background: var(--surface); cursor: pointer; }
+.pshop-btn .shop-tag { flex: 1; min-width: 0; padding: 3px 6px; font-size: 12px; border-radius: 6px; }
+.pshop-btn .caret { color: var(--muted); font-size: 11px; }
+.shop-tag.all { background: #5a6b73; color: #fff; }
+.pshop-menu { position: absolute; left: 12px; right: 12px; top: calc(100% - 2px); z-index: 20; background: var(--surface); border-radius: 14px; padding: 8px; display: grid; gap: 6px; box-shadow: 0 14px 30px rgba(0,0,0,.4); }
+.pshop-menu button { display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 4px; border-radius: 10px; cursor: pointer; color: var(--ink); }
+.pshop-menu button .shop-tag { width: 130px; flex: none; padding: 8px; font-size: 14px; }
+.pshop-menu button.on { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 2px var(--accent); }
+.pshop-menu small { color: var(--muted); }
+.tile .pic.collage { display: grid; gap: 2px; background: #c9cdcd; overflow: hidden; }
+.tile .pic.collage span { background: #c9cdcd center / contain no-repeat; }
+.tile .pic.collage.n2 { grid-template-columns: 1fr 1fr; }
+.tile .pic.collage.n3, .tile .pic.collage.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.tile .pic.collage.n3 span:first-child { grid-row: span 2; }
+.tile .pic { background-color: #c9cdcd; }
+.tile .pic-hint { cursor: pointer; z-index: 2; }
+.sheet-x { position: absolute; right: 12px; top: 10px; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(127,127,127,.22); color: var(--ink); font-size: 18px; cursor: pointer; z-index: 3; }
+.cam { position: fixed; inset: 0; z-index: 95; background: #111; color: #fff; display: flex; flex-direction: column; align-items: center; padding: calc(14px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); gap: 14px; }
+.cam-x { position: absolute; right: 14px; top: calc(12px + env(safe-area-inset-top)); width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.15); color: #fff; font-size: 20px; }
+.cam-title { font: 800 24px system-ui; text-align: center; padding: 0 50px; }
+.cam-view { position: relative; width: min(100%, 62vh); aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: #000; box-shadow: 0 0 0 3px rgba(255,255,255,.85); }
+.cam-view video { width: 100%; height: 100%; object-fit: cover; }
+.cam-msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; color: #ddd; }
+.cam.flash .cam-view { animation: camflash .35s; }
+@keyframes camflash { 0% { filter: brightness(3); } 100% { filter: none; } }
+.cam-logos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: min(100%, 62vh); }
+.cam-logo { height: 46px; border: 0; border-radius: 10px; background: #fff; padding: 4px; filter: grayscale(1) opacity(.45); transition: filter .2s, transform .2s; cursor: pointer; display: grid; place-items: center; }
+.cam-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.cam-logo .shop-tag { width: 100%; }
+.cam-logo.on { filter: none; transform: scale(1.06); box-shadow: 0 0 0 3px var(--accent); }
+.cam-bar { margin-top: auto; display: flex; align-items: center; justify-content: space-between; width: min(100%, 62vh); }
+.cam-shot { width: 76px; height: 76px; border-radius: 50%; border: 5px solid #fff; background: #fff; box-shadow: inset 0 0 0 4px #111; cursor: pointer; }
+.cam-gal { width: 52px; height: 52px; border-radius: 12px; border: 0; background: rgba(255,255,255,.15); font-size: 24px; }
+#listHead { gap: 6px; }
+#listHead h2 { font-size: clamp(19px, 5.6vw, 28px); }
+#listHead h2 .count { font-size: 13px; }
+.pshop-btn { min-width: 74px; }
+#listHead .seg.mini button { padding: 5px 4px; }
+#listHead .tools { gap: 3px; }
+#listHead h2 { font-size: clamp(17px, 5vw, 28px); flex: none; }
+.pshop-btn { min-width: 56px; flex: 1 1 0; }
+#listHead .seg.mini svg, #listHead .seg.mini .fi { width: 16px; height: 16px; }

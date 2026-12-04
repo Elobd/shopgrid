@@ -18,3 +18,17 @@ services:
       - DATA_DIR=/app/data
       - UPDATE_REPO=Elobd/shopgrid
       - UPDATE_INTERVAL_SEC=30
+
+  # KI-Modul zum Freistellen (Hintergrund entfernen) – auch für andere Zwecke nutzbar:
+  # Web-Oberfläche und API unter http://<NAS>:7000
+  cutout:
+    image: danielgatis/rembg:latest
+    container_name: shopgrid-cutout
+    command: ["s", "--host", "0.0.0.0", "--port", "7000"]
+    restart: unless-stopped
+    ports:
+      - "7000:7000"
+    volumes:
+      - ./data/models:/root/.u2net
+    environment:
+      - TZ=Europe/Vienna
