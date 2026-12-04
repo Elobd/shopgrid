@@ -425,3 +425,10 @@ html, body { overscroll-behavior-y: contain; }
   #listHead { position: sticky; top: 0; z-index: 14; background: var(--bg); padding-top: calc(12px + env(safe-area-inset-top));
     box-shadow: 0 10px 12px -10px rgba(0,0,0,.35); }
 }
+
+/* Preisberechnung ein/aus */
+.switch.gold input:checked + span { background: #c9a227; }
+.price-toggle { padding-bottom: 6px; }
+.price-toggle + .meta { border-top: 1px solid var(--line); padding-top: 10px; }
+.euro-ico { width: 30px; height: 30px; border-radius: 9px; display: inline-grid; place-items: center; background: rgba(201,162,39,.16); color: #c9a227; font: 800 18px system-ui; }
+#priceBar[hidden] { display: none !important; }

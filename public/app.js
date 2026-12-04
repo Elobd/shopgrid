@@ -18,7 +18,7 @@ function normState(x) {
   return Object.assign(base, x);
 }
 let S = normState(store.get('sg_state', null));
-let prefs = Object.assign({ view: 'icon', layout: 'grid', theme: 'Grün', mode: 'system', tile: 'm', collapsed: {} }, store.get('sg_prefs', {}));
+let prefs = Object.assign({ view: 'icon', layout: 'grid', theme: 'Grün', mode: 'system', tile: 'm', collapsed: {}, priceOn: true }, store.get('sg_prefs', {}));
 if (!THEMES[prefs.theme]) prefs.theme = 'Grün';
 let me = store.get('sg_user', null);
 let outbox = (Array.isArray(store.get('sg_outbox', [])) ? store.get('sg_outbox', []) : []).filter(o => o && typeof o.method === 'string' && typeof o.url === 'string');
@@ -371,7 +371,8 @@ function renderList(main) {
       <button type="submit">+</button></form></div><div id="inner"></div>`;
   }
   const q = $('#q', main); if (q.value !== query) q.value = query;
-  $('#priceBar', main).innerHTML = priceBtnHTML() + (pricePanel ? pricePanelHTML() : '');
+  $('#priceBar', main).hidden = !prefs.priceOn;
+  $('#priceBar', main).innerHTML = prefs.priceOn ? priceBtnHTML() + (pricePanel ? pricePanelHTML() : '') : '';
   const catIdx = c => { const i = S.categories.indexOf(c); return i < 0 ? 999 : i; };
   const listItems = S.list.map(e => ({ e, it: itemById(e.item_id) })).filter(x => x.it)
     .sort((a, b) => catIdx(a.it.category) - catIdx(b.it.category)); // Liste in Laden-Reihenfolge
@@ -490,9 +491,12 @@ function renderSettings(main) {
     <div class="card"><h3>Personen</h3>${users || '<p>Noch niemand angelegt.</p>'}
       <div class="row"><span>Meine Farbe</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
       <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
-    <div class="card"><h3>Supermärkte</h3><p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
+    <div class="card"><h3>Supermärkte</h3>
+      <div class="row price-toggle"><div class="user-chip"><span class="euro-ico">€</span>Preisberechnung</div>
+        <label class="switch gold"><input type="checkbox" data-priceon${prefs.priceOn ? ' checked' : ''}><span></span></label></div>
+      ${!prefs.priceOn ? '' : `<p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
-        <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}</div>
+        <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}`}</div>
     ${installCardHTML()}
     ${alexaCardHTML()}
     <div class="card"><h3>Über ShopGrid</h3><p>Version 0.9 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
@@ -927,6 +931,7 @@ main.addEventListener('click', ev => {
   if (ax) { if (ax.dataset.alexa === 'logout' && !confirm('Alexa wirklich abmelden?')) return; req('POST', `/api/alexa/${ax.dataset.alexa}`).then(() => setTimeout(refresh, 3500)); return toast('Einen Moment …'); }
 });
 main.addEventListener('change', ev => {
+  if (ev.target.closest('[data-priceon]')) { prefs.priceOn = ev.target.checked; if (!prefs.priceOn) pricePanel = false; savePrefs(); return render(); }
   const a = ev.target.closest('[data-shopactive]');
   if (a) send('PATCH', `/api/shops/${a.dataset.shopactive}`, { active: a.checked }).then(refresh);
 });
