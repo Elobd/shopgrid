@@ -12,6 +12,7 @@ const ICONS = require('./lib/icons');
 const updater = require('./lib/updater');
 const PRICES = require('./lib/prices');
 const ALEXA = require('./lib/alexa');
+const RECIPES = require('./lib/recipes');
 const BUILD = updater.current().slice(0, 7) || 'lokal';
 
 const PORT = Number(process.env.PORT || 8090);
@@ -65,6 +66,25 @@ CREATE TABLE IF NOT EXISTS prices (
   try { db.exec('ALTER TABLE prices ADD COLUMN url TEXT'); } catch {}
   try { db.exec('ALTER TABLE prices ADD COLUMN photo_src TEXT'); } catch {}
   try { db.exec('ALTER TABLE users ADD COLUMN photo TEXT'); } catch {}
+  // Rezepte (v1.0)
+  for (const col of ['tags TEXT', 'minutes INTEGER', 'mc INTEGER DEFAULT 0', 'updated_at TEXT'])
+    try { db.exec('ALTER TABLE recipes ADD COLUMN ' + col); } catch {}
+  for (const col of ['name TEXT', 'note TEXT', 'sort INTEGER DEFAULT 0'])
+    try { db.exec('ALTER TABLE recipe_ingredients ADD COLUMN ' + col); } catch {}
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS recipe_favs (
+    recipe_id INTEGER REFERENCES recipes(id) ON DELETE CASCADE, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (recipe_id, user_id));
+  CREATE TABLE IF NOT EXISTS plan (
+    id INTEGER PRIMARY KEY, recipe_id INTEGER REFERENCES recipes(id) ON DELETE CASCADE, day TEXT, servings INTEGER,
+    created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, cooked_at TEXT);
+  -- Zutaten aus Rezepten auf der Einkaufsliste (gelb), getrennt von der normalen Liste
+  CREATE TABLE IF NOT EXISTS recipe_list (
+    id INTEGER PRIMARY KEY, plan_id INTEGER REFERENCES plan(id) ON DELETE CASCADE, recipe_id INTEGER,
+    item_id INTEGER REFERENCES items(id) ON DELETE CASCADE, amount REAL, unit TEXT, added_by INTEGER, added_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  -- "Hab ich immer": kommt bei keinem Rezept auf die Liste
+  CREATE TABLE IF NOT EXISTS pantry (item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE);
+  `);
 }
 db.exec('PRAGMA foreign_keys = ON');
 
@@ -110,6 +130,15 @@ if (!db.prepare("SELECT value FROM meta WHERE key='icons_v3'").get()) {
   }
 }
 
+// v1.0: übliche Packungsgrößen für Produkte ohne eigene Angabe, Grundvorrat, dezente Personenfarben
+if (!db.prepare("SELECT value FROM meta WHERE key='recipes_v1'").get()) {
+  for (const [name, pack] of Object.entries(RECIPES.DEFAULT_PACKS)) db.prepare('UPDATE items SET pack_size = ? WHERE name = ? AND (pack_size IS NULL OR pack_size = \'\')').run(pack, name);
+  for (const name of ['Salz', 'Pfeffer']) { const it = db.prepare('SELECT id FROM items WHERE name = ?').get(name); if (it) db.prepare('INSERT OR IGNORE INTO pantry (item_id) VALUES (?)').run(it.id); }
+  const MUTED = { '#e4572e': '#8a6e66', '#2c6fbb': '#5e7080', '#3f8f6b': '#62786a', '#7b4fa3': '#76697f', '#e08a1e': '#83765c', '#c2417a': '#7f6470' };
+  for (const [a, b] of Object.entries(MUTED)) db.prepare('UPDATE users SET color = ? WHERE lower(color) = ?').run(b, a);
+  db.prepare("INSERT INTO meta (key, value) VALUES ('recipes_v1', '1')").run();
+}
+
 let version = Date.now();
 const clients = new Set();
 function changed(by) {
@@ -151,6 +180,10 @@ function state() {
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),
     recent: db.prepare('SELECT item_id, bought_by, bought_at FROM recent ORDER BY bought_at DESC LIMIT 24').all(),
     shops: db.prepare('SELECT id, name, active, logo FROM shops ORDER BY sort').all(),
+    recipes: recipeSummaries(),
+    plan: db.prepare("SELECT id, recipe_id, day, servings, created_by, created_at, cooked_at FROM plan WHERE cooked_at IS NULL OR cooked_at > datetime('now', '-120 days') ORDER BY id").all(),
+    rlist: db.prepare('SELECT id, plan_id, recipe_id, item_id, amount, unit, added_by, added_at FROM recipe_list ORDER BY id').all(),
+    pantry: db.prepare('SELECT item_id FROM pantry').all().map(r => r.item_id),
     prices: db.prepare('SELECT item_id, shop, price, product, photo, promo_price, promo_until, source, url FROM prices').all(),
     alexa: (({ state, message, login_url, last_sync, last_items, error }) => ({ state, message, login_url, last_sync, last_items, error }))(ALEXA.status()),
     price_status: (({ loaded_at, date, counts, error, loading }) => ({ loaded_at, date, counts, error, loading }))(PRICES.status()),
@@ -271,6 +304,77 @@ async function runPhotoQueue() {
   if (any) changed();
 }
 
+// ---------- Rezepte ----------
+const jsonArr = s => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+function recipeSummaries() {
+  const favs = db.prepare('SELECT recipe_id, user_id FROM recipe_favs').all();
+  return db.prepare('SELECT id, title, photo, minutes, tags, mc, servings, source_url, created_by, created_at, updated_at FROM recipes ORDER BY title COLLATE NOCASE').all()
+    .map(r => ({ ...r, tags: jsonArr(r.tags), favs: favs.filter(f => f.recipe_id === r.id).map(f => f.user_id) }));
+}
+function recipeFull(id) {
+  const r = db.prepare('SELECT * FROM recipes WHERE id = ?').get(id);
+  if (!r) return null;
+  return { id: r.id, title: r.title, photo: r.photo, minutes: r.minutes, tags: jsonArr(r.tags), mc: r.mc, servings: r.servings || 4,
+    source_url: r.source_url, created_by: r.created_by, steps: jsonArr(r.steps_json), mc_steps: jsonArr(r.mc_steps_json),
+    favs: db.prepare('SELECT user_id FROM recipe_favs WHERE recipe_id = ?').all().map(f => f.user_id),
+    ingredients: db.prepare('SELECT id, item_id, text, name, note, amount, unit FROM recipe_ingredients WHERE recipe_id = ? ORDER BY sort, id').all(id) };
+}
+const itemsLite = () => db.prepare('SELECT id, name FROM items').all();
+// Rezept speichern (neu oder ändern); Zutaten als Zeilen-Text oder als fertige Liste
+async function saveRecipe(id, b, userId) {
+  const lines = Array.isArray(b.ingredients) ? b.ingredients : String(b.ingredients_text || '').split(/\r?\n/);
+  const ings = lines.map(x => typeof x === 'string' ? RECIPES.parseIngredient(x) : x).filter(i => i && (i.name || i.text));
+  const steps = (Array.isArray(b.steps) ? b.steps : String(b.steps || '').split(/\r?\n/)).map(s => String(s).trim()).filter(Boolean).slice(0, 80);
+  const mcSteps = (Array.isArray(b.mc_steps) ? b.mc_steps : String(b.mc_steps || '').split(/\r?\n/)).map(s => String(s).trim()).filter(Boolean).slice(0, 80);
+  const tags = (Array.isArray(b.tags) ? b.tags : []).map(String).slice(0, 8);
+  const vals = [String(b.title || 'Rezept').trim().slice(0, 120), Math.max(1, Math.min(50, +b.servings || 4)), b.source_url || null, JSON.stringify(steps), JSON.stringify(mcSteps),
+    JSON.stringify(tags), +b.minutes || null, (b.mc || mcSteps.length) ? 1 : 0];
+  if (id) db.prepare('UPDATE recipes SET title = ?, servings = ?, source_url = COALESCE(?, source_url), steps_json = ?, mc_steps_json = ?, tags = ?, minutes = ?, mc = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...vals, id);
+  else id = Number(db.prepare('INSERT INTO recipes (title, servings, source_url, steps_json, mc_steps_json, tags, minutes, mc, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...vals, userId || null).lastInsertRowid);
+  db.prepare('DELETE FROM recipe_ingredients WHERE recipe_id = ?').run(id);
+  const items = itemsLite();
+  ings.forEach((i, n) => {
+    const it = i.item_id && items.find(x => x.id === +i.item_id) || RECIPES.matchItem(i.name, items, i.unit);
+    db.prepare('INSERT INTO recipe_ingredients (recipe_id, item_id, text, name, note, amount, unit, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, it ? it.id : null, String(i.text || i.name).slice(0, 160), String(i.name || i.text).slice(0, 80), i.note || null, i.amount ?? null, i.unit || null, n);
+  });
+  if (Array.isArray(b.favs)) {
+    db.prepare('DELETE FROM recipe_favs WHERE recipe_id = ?').run(id);
+    for (const u of b.favs) if (db.prepare('SELECT id FROM users WHERE id = ?').get(+u)) db.prepare('INSERT OR IGNORE INTO recipe_favs (recipe_id, user_id) VALUES (?, ?)').run(id, +u);
+  }
+  if (b.photo_url && /^https?:\/\//i.test(b.photo_url)) {
+    try {
+      const r = await fetch(b.photo_url, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } });
+      const type = r.headers.get('content-type') || '';
+      if (r.ok && type.startsWith('image/')) {
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length < 8e6) { const old = db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id)?.photo; const f = saveImage(buf, type, 'r' + id); db.prepare('UPDATE recipes SET photo = ? WHERE id = ?').run(f, id); rmImage(old); }
+      }
+    } catch {}
+  }
+  return id;
+}
+// Zutaten eines Rezepts auf die Liste (gelb); "hab ich immer" und Wasser bleiben weg
+function addRecipeToList(planId, recipeId, servings, userId) {
+  const r = recipeFull(recipeId); if (!r) return [];
+  const k = (servings || r.servings) / (r.servings || 4);
+  const pantry = new Set(db.prepare('SELECT item_id FROM pantry').all().map(x => x.item_id));
+  const ids = [];
+  for (const i of r.ingredients) {
+    if (RECIPES.ALWAYS.test(String(i.name || '').trim())) continue;
+    let itemId = i.item_id;
+    if (!itemId) {
+      const it = findOrCreateItem(RECIPES.cleanName(i.name)); if (!it) continue;
+      itemId = it.id; db.prepare('UPDATE recipe_ingredients SET item_id = ? WHERE id = ?').run(itemId, i.id);
+    }
+    if (pantry.has(itemId)) continue;
+    db.prepare('INSERT INTO recipe_list (plan_id, recipe_id, item_id, amount, unit, added_by) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(planId, recipeId, itemId, i.amount != null ? Math.round(i.amount * k * 1000) / 1000 : null, i.unit || null, userId || null);
+    ids.push(itemId);
+  }
+  return ids;
+}
+
 const clientLog = [];
 // ---------- API ----------
 async function api(req, res, url) {
@@ -357,6 +461,7 @@ async function api(req, res, url) {
     if (m === 'DELETE') {
       const it = db.prepare('SELECT photo FROM items WHERE id = ?').get(id);
       if (it && it.photo) fs.rmSync(path.join(PHOTOS, it.photo), { force: true });
+      db.prepare('UPDATE recipe_ingredients SET item_id = NULL WHERE item_id = ?').run(id);
       db.prepare('DELETE FROM items WHERE id = ?').run(id);
       changed(); return send(res, 200, { ok: true });
     }
@@ -440,6 +545,96 @@ async function api(req, res, url) {
       if (price == null) autoPrices([id]);
       changed(); return send(res, 200, { ok: true });
     }
+  }
+
+  // ---------- Rezepte ----------
+  if (p === '/api/recipes/import' && m === 'POST') {
+    const { url: link } = await readJson(req);
+    try { const d = await RECIPES.importUrl(String(link || '').trim()); const items = itemsLite();
+      d.ingredients = d.ingredients.map(i => { const it = RECIPES.matchItem(i.name, items, i.unit); return { ...i, item_id: it ? it.id : null, item: it ? it.name : null }; });
+      return send(res, 200, d); }
+    catch (e) { return send(res, e.code || 500, { error: e.message }); }
+  }
+  if (p === '/api/recipes' && m === 'POST') {
+    const b = await readJson(req);
+    if (!String(b.title || '').trim()) return send(res, 400, { error: 'Titel fehlt' });
+    const id = await saveRecipe(null, b, b.user_id);
+    changed(b.user_id); return send(res, 200, recipeFull(id));
+  }
+  if ((mm = p.match(/^\/api\/recipes\/(\d+)$/))) {
+    const id = +mm[1];
+    if (!db.prepare('SELECT id FROM recipes WHERE id = ?').get(id)) return send(res, 404, { error: 'Rezept nicht gefunden' });
+    if (m === 'GET') return send(res, 200, recipeFull(id));
+    if (m === 'PUT') { const b = await readJson(req); await saveRecipe(id, b, b.user_id); changed(b.user_id); return send(res, 200, recipeFull(id)); }
+    if (m === 'DELETE') {
+      rmImage(db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id)?.photo);
+      db.prepare('DELETE FROM recipe_list WHERE recipe_id = ?').run(id);
+      db.prepare('DELETE FROM recipes WHERE id = ?').run(id);
+      changed(); return send(res, 200, { ok: true });
+    }
+  }
+  if ((mm = p.match(/^\/api\/recipes\/(\d+)\/photo$/))) {
+    const id = +mm[1], r = db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id);
+    if (!r) return send(res, 404, { error: 'Rezept nicht gefunden' });
+    if (m === 'DELETE') { rmImage(r.photo); db.prepare('UPDATE recipes SET photo = NULL WHERE id = ?').run(id); }
+    else { let file; try { file = await imageFromRequest(req, 'r' + id); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
+      rmImage(r.photo); db.prepare('UPDATE recipes SET photo = ? WHERE id = ?').run(file, id); }
+    changed(); return send(res, 200, { ok: true });
+  }
+  if ((mm = p.match(/^\/api\/recipes\/(\d+)\/fav$/)) && m === 'PUT') {
+    const { user_id, on } = await readJson(req);
+    if (!db.prepare('SELECT id FROM users WHERE id = ?').get(+user_id)) return send(res, 400, { error: 'Person fehlt' });
+    if (on) db.prepare('INSERT OR IGNORE INTO recipe_favs (recipe_id, user_id) VALUES (?, ?)').run(+mm[1], +user_id);
+    else db.prepare('DELETE FROM recipe_favs WHERE recipe_id = ? AND user_id = ?').run(+mm[1], +user_id);
+    changed(+user_id); return send(res, 200, { ok: true });
+  }
+  // Plan: Rezept vormerken (mit/ohne Datum), Zutaten auf die Liste, gekocht
+  if (p === '/api/plan' && m === 'POST') {
+    const b = await readJson(req);
+    if (!db.prepare('SELECT id FROM recipes WHERE id = ?').get(+b.recipe_id)) return send(res, 404, { error: 'Rezept nicht gefunden' });
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(b.day || '') ? b.day : null;
+    const pid = Number(db.prepare('INSERT INTO plan (recipe_id, day, servings, created_by, cooked_at) VALUES (?, ?, ?, ?, ?)')
+      .run(+b.recipe_id, day, +b.servings || null, b.user_id || null, b.cooked ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null).lastInsertRowid);
+    let ids = [];
+    if (b.list) { ids = addRecipeToList(pid, +b.recipe_id, +b.servings, b.user_id); autoPrices(ids); }
+    changed(b.user_id); return send(res, 200, { id: pid, items: ids.length });
+  }
+  if ((mm = p.match(/^\/api\/plan\/(\d+)$/))) {
+    const id = +mm[1];
+    if (m === 'PATCH') {
+      const b = await readJson(req);
+      if (b.day !== undefined) db.prepare('UPDATE plan SET day = ? WHERE id = ?').run(/^\d{4}-\d{2}-\d{2}$/.test(b.day || '') ? b.day : null, id);
+      if (b.cooked) { db.prepare("UPDATE plan SET cooked_at = datetime('now') WHERE id = ?").run(id); db.prepare('DELETE FROM recipe_list WHERE plan_id = ?').run(id); }
+      changed(); return send(res, 200, { ok: true });
+    }
+    if (m === 'DELETE') { db.prepare('DELETE FROM recipe_list WHERE plan_id = ?').run(id); db.prepare('DELETE FROM plan WHERE id = ?').run(id); changed(); return send(res, 200, { ok: true }); }
+  }
+  // gelbe Einträge abhaken (alle Rezepte dieses Produkts) bzw. einzeln entfernen
+  if ((mm = p.match(/^\/api\/rlist\/item\/(\d+)$/)) && m === 'DELETE') {
+    const id = +mm[1], uid = +(url.searchParams.get('user') || 0) || null;
+    const rows = db.prepare('SELECT * FROM recipe_list WHERE item_id = ?').all(id);
+    db.prepare('DELETE FROM recipe_list WHERE item_id = ?').run(id);
+    if (rows.length) db.prepare('INSERT INTO recent (item_id, bought_by, bought_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET bought_by = excluded.bought_by, bought_at = CURRENT_TIMESTAMP').run(id, uid);
+    changed(uid); return send(res, 200, { ok: true, rows });
+  }
+  if ((mm = p.match(/^\/api\/rlist\/(\d+)$/)) && m === 'DELETE') { db.prepare('DELETE FROM recipe_list WHERE id = ?').run(+mm[1]); changed(); return send(res, 200, { ok: true }); }
+  if (p === '/api/rlist/restore' && m === 'POST') {
+    const { rows } = await readJson(req);
+    for (const r of Array.isArray(rows) ? rows.slice(0, 200) : []) {
+      if (!db.prepare('SELECT id FROM items WHERE id = ?').get(+r.item_id)) continue;
+      const planOk = r.plan_id && db.prepare('SELECT id FROM plan WHERE id = ?').get(+r.plan_id);
+      db.prepare('INSERT INTO recipe_list (plan_id, recipe_id, item_id, amount, unit, added_by) VALUES (?, ?, ?, ?, ?, ?)').run(planOk ? +r.plan_id : null, r.recipe_id || null, +r.item_id, r.amount ?? null, r.unit || null, r.added_by || null);
+    }
+    changed(); return send(res, 200, { ok: true });
+  }
+  if (p === '/api/pantry' && m === 'PUT') {
+    const b = await readJson(req);
+    let id = +b.item_id || null;
+    if (!id && b.name) { const it = findOrCreateItem(RECIPES.cleanName(b.name)); id = it && it.id; }
+    if (!id || !db.prepare('SELECT id FROM items WHERE id = ?').get(id)) return send(res, 400, { error: 'Produkt fehlt' });
+    if (b.on) { db.prepare('INSERT OR IGNORE INTO pantry (item_id) VALUES (?)').run(id); db.prepare('DELETE FROM recipe_list WHERE item_id = ?').run(id); }
+    else db.prepare('DELETE FROM pantry WHERE item_id = ?').run(id);
+    changed(); return send(res, 200, { ok: true, item_id: id });
   }
 
   if (p === '/api/alexa/reconnect' && m === 'POST') { ALEXA.connect(); setTimeout(changed, 3000); return send(res, 200, { ok: true }); }

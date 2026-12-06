@@ -8,11 +8,11 @@ const store = {
 };
 
 const THEMES = { Grün: '#6bb5a9', Mint: '#69b0a2', Tanne: '#2f7a64', Ozean: '#2c6fbb', Koralle: '#e4572e', Pflaume: '#7b4fa3', Graphit: '#4a5258' };
-const USER_COLORS = ['#e4572e', '#2c6fbb', '#3f8f6b', '#7b4fa3', '#e08a1e', '#c2417a'];
+const USER_COLORS = ['#8a6e66', '#5e7080', '#62786a', '#76697f', '#83765c', '#7f6470']; // dezente Farben für Personen ohne Foto
 
 // Gespeicherten Zustand prüfen: alte/kaputte Daten aus früheren Versionen dürfen die App nie blockieren
 function normState(x) {
-  const base = { items: [], list: [], recent: [], users: [], categories: [], shops: [], prices: [], icons: [], version: 0 };
+  const base = { items: [], list: [], recent: [], users: [], categories: [], shops: [], prices: [], icons: [], recipes: [], plan: [], rlist: [], pantry: [], version: 0 };
   if (!x || typeof x !== 'object') return base;
   for (const k of Object.keys(base)) if (Array.isArray(base[k]) && !Array.isArray(x[k])) x[k] = [];
   return Object.assign(base, x);
@@ -88,7 +88,7 @@ function newVersion() {
   if (reloadPending) return;
   reloadPending = true;
   const tryReload = () => {
-    if (!$('#sheetWrap').hidden || Date.now() - lastTouch < 20000 || document.activeElement?.id === 'q') return setTimeout(tryReload, 5000);
+    if (!$('#sheetWrap').hidden || document.querySelector('.rv') || Date.now() - lastTouch < 20000 || document.activeElement?.id === 'q') return setTimeout(tryReload, 5000);
     location.reload();
   };
   // sofort, wenn die App gerade im Hintergrund ist; sonst erst nach 20 Sekunden ohne Bedienung
@@ -132,6 +132,10 @@ function shopTotals() {
     for (const e of S.list) {
       const p = priceRow(e.item_id, sh.id);
       if (p && p.price != null) { sum += p.price * qtyOf(e.spec); n++; }
+    }
+    for (const g of rlistGroups()) { // gelbe Rezept-Zutaten: Anzahl Packungen
+      const p = priceRow(g.it.id, sh.id);
+      if (p && p.price != null) { sum += p.price * (g.packs || 1); n++; }
     }
     return { shop: sh, sum, n };
   });
@@ -328,7 +332,7 @@ function priceStatusHTML() {
 function pricePanelHTML() {
   const { rows, best, maxN } = shopTotals();
   const sel = selectedShop();
-  const n = S.list.length;
+  const n = S.list.length + (typeof rlistGroups === 'function' ? rlistGroups().length : 0);
   return `<div class="price-panel">
     <div class="pp-top"><b>Preise für ${n} ${n === 1 ? 'Produkt' : 'Produkte'} auf der Liste</b>
       <button class="chip${!prefs.shop ? ' on' : ''}" data-pickshop="">Automatisch den günstigsten</button></div>
@@ -352,12 +356,14 @@ function section(key, title, count, inner, collapsible = true) {
 function render() {
   applyPrefs();
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  const n = S.list.length;
+  const n = S.list.length + (typeof rlistGroups === 'function' ? rlistGroups().length : 0);
   $('#subtitle').textContent = tab === 'list' ? (n ? `${n} ${n === 1 ? 'Produkt' : 'Produkte'} auf der Liste` : 'Liste ist leer') : 'Einkaufsliste';
   const main = $('#main');
+  if (tab !== 'recipes') rxOnRender();
   if (tab === 'list') return renderList(main);
   pricePanel = false;
   if (tab === 'settings') return renderSettings(main);
+  if (tab === 'recipes') { renderRecipes(main); return rxOnRender(); }
   main.innerHTML = `<div class="page">${tab === 'recipes' ? comingCard('🍲', 'Rezepte', 'Eigene Rezepte anlegen, aus dem Internet übernehmen (Teilen → ShopGrid), Zutaten mit einem Tipp auf die Liste – Mengen werden zu Packungen zusammengerechnet. Dazu der Koch-Modus Schritt für Schritt für den Monsieur Cuisine Smart.') : comingCard('🧾', 'Belege & Preisvergleich', 'Kassenbon fotografieren → Produkte werden erkannt und euren Produkten zugeordnet. Danach: Preisvergleich Spar · Hofer · Lidl · Penny (Billa im Ausnahmefall) inklusive Aktionen und Ausgabenübersicht.')}</div>`;
 }
 function comingCard(icon, title, text) {
@@ -378,7 +384,7 @@ function renderList(main) {
     .sort((a, b) => catIdx(a.it.category) - catIdx(b.it.category)); // Liste in Laden-Reihenfolge
   const lh = $('#listHead', main);
   lh.hidden = !!query.trim();
-  lh.innerHTML = `<h2>Einkaufsliste <span class="count">${listItems.length}</span></h2>
+  lh.innerHTML = `<h2>Einkaufsliste ${listItems.length ? `<span class="count">${listItems.length}</span>` : ''}</h2>
     <button class="pshop-btn" data-pshopmenu title="Supermarkt für die Fotos">${prefs.pshop ? shopTag(prefs.pshop) : '<span class="shop-tag all">Alle Märkte</span>'}<span class="caret">▾</span></button>
     ${listTools()}
     ${pshopMenu ? `<div class="pshop-menu"><button data-pshop="" class="all${!prefs.pshop ? ' on' : ''}">Alle Supermärkte <small>· Icons statt Fotos</small></button>
@@ -393,11 +399,12 @@ function renderList(main) {
     html += section('search', 'Suche', hits.length, `<div class="grid">${hits.map(i => tileHTML(i, { on: !!onList(i.id), entry: onList(i.id) })).join('')}
       ${exact ? '' : `<button class="tile new" data-new="1"><div class="ico">＋</div><div class="nm">${esc(query.trim())}</div></button>`}</div>`, false);
   } else {
+    html += rlistSectionHTML();
     html += `<section class="section" data-key="list">
 
-      ${!listItems.length ? `<div class="empty">Alles erledigt ✓<br>Tippe unten auf ein Produkt oder sag „Alexa, setze … auf die Einkaufsliste“.</div>`
-        : prefs.layout === 'rows' ? `<div class="rows">${listItems.map(x => rowHTML(x.it, x.e)).join('')}</div>`
-        : `<div class="grid">${listItems.map(x => tileHTML(x.it, { on: true, entry: x.e })).join('')}</div>`}</section>`;
+      ${!listItems.length ? (S.rlist || []).length ? '' : `<div class="empty">Alles erledigt ✓<br>Tippe unten auf ein Produkt oder sag „Alexa, setze … auf die Einkaufsliste“.</div>`
+        : prefs.layout === 'rows' ? `${(S.rlist || []).length ? '<div class="rsec-sub">Einkaufsliste</div>' : ''}<div class="rows">${listItems.map(x => rowHTML(x.it, x.e)).join('')}</div>`
+        : `${(S.rlist || []).length ? '<div class="rsec-sub">Einkaufsliste</div>' : ''}<div class="grid">${listItems.map(x => tileHTML(x.it, { on: true, entry: x.e })).join('')}</div>`}</section>`;
     const recent = S.recent.map(r => itemById(r.item_id)).filter(i => i && !onList(i.id)).slice(0, 12);
     if (recent.length) html += section('recent', 'Zuletzt gekauft', recent.length, `<div class="grid">${recent.map(i => tileHTML(i)).join('')}</div>`);
     const anyOpen = S.categories.some(c => !prefs.collapsed['cat:' + c]);
@@ -478,8 +485,9 @@ function flipAfter(main, before) {
 
 function userPic(u) { return u && u.photo ? `background-image:url('/photos/${encodeURIComponent(u.photo)}');background-size:cover;background-position:center;color:transparent;` : ''; }
 function renderSettings(main) {
-  const users = S.users.map(u => `<div class="row"><div class="user-chip"><span class="dot user-pic" data-user="${u.id}" title="Profilbild hierher ziehen oder antippen" style="background-color:${u.color};${userPic(u)}">${esc(initial(u.name))}</span>${esc(u.name)}${me && me.id === u.id ? ' <small style="color:var(--muted)">(du)</small>' : ''}</div>
-    ${me && me.id === u.id ? '' : `<button class="btn" data-switch="${u.id}">Wechseln</button>`}</div>`).join('');
+  const users = S.users.map(u => `<div class="row prof-row"><div class="user-chip"><span class="dot big user-pic" data-user="${u.id}" title="Foto antippen oder hierher ziehen" style="background-color:${u.color};${userPic(u)}">${esc(initial(u.name))}<i class="cam">${SVG_CAM}</i></span>
+      <span>${esc(u.name)}${me && me.id === u.id ? ' <small style="color:var(--muted)">(du)</small>' : ''}<small class="prof-sub">${u.photo ? 'eigenes Foto' : 'kein Foto'}</small></span></div>
+    <span class="prof-btns"><button class="btn user-pic" data-user="${u.id}">${u.photo ? 'Foto ändern' : 'Foto wählen'}</button>${me && me.id === u.id ? '' : `<button class="btn" data-switch="${u.id}">Wechseln</button>`}</span></div>`).join('');
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-pref="${key}" data-val="${v}" class="${prefs[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   main.innerHTML = `<div class="page">
     <div class="card"><h3>Farbschema</h3><div class="swatches">${Object.entries(THEMES).map(([n, c]) => `<button class="swatch${prefs.theme === n ? ' on' : ''}" style="background:${c}" data-theme="${n}" title="${n}"></button>`).join('')}</div></div>
@@ -488,8 +496,8 @@ function renderSettings(main) {
       <div class="row"><span>Kachelgröße</span>${seg('tile', [['s', 'S'], ['m', 'M'], ['l', 'L']])}</div>
       <div class="row"><span>Produkte zeigen als</span>${seg('view', [['icon', 'Icons'], ['photo', 'Fotos']])}</div>
     </div>
-    <div class="card"><h3>Personen</h3>${users || '<p>Noch niemand angelegt.</p>'}
-      <div class="row"><span>Meine Farbe</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
+    <div class="card"><h3>Profile</h3><p class="meta">Euer Foto erscheint statt dem Buchstaben, z. B. bei den Herzen der Rezepte. Am PC: Bild auf den Kreis ziehen.</p>${users || '<p>Noch niemand angelegt.</p>'}
+      <div class="row"><span>Meine Farbe (ohne Foto)</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
       <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
     <div class="card"><h3>Supermärkte</h3>
       <div class="row price-toggle"><div class="user-chip"><span class="euro-ico">€</span>Preisberechnung</div>
@@ -497,9 +505,10 @@ function renderSettings(main) {
       ${!prefs.priceOn ? '' : `<p class="meta">Welche Supermärkte im Preisvergleich vorkommen. Logos: Bild auf das Feld ziehen oder antippen.</p>
       ${(S.shops || []).map(sh => `<div class="row"><div class="user-chip"><span class="logo-drop small" data-shop="${sh.id}">${sh.logo ? `<img src="${logoUrl(sh)}" alt="">` : '<small>Logo</small>'}</span>${esc(sh.name)}</div>
         <label class="switch"><input type="checkbox" data-shopactive="${sh.id}"${sh.active ? ' checked' : ''}><span></span></label></div>`).join('')}`}</div>
+    ${pantryCardHTML()}
     ${installCardHTML()}
     ${alexaCardHTML()}
-    <div class="card"><h3>Über ShopGrid</h3><p>Version 0.9 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
+    <div class="card"><h3>Über ShopGrid</h3><p>Version 1.0 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
 
@@ -522,7 +531,7 @@ function alexaCardHTML() {
 
 // ---------- Detail-Sheet ----------
 // ---------- Zurück-Geste / Zurück-Taste schließt zuerst offene Fenster ----------
-const LAYERS = '.cam, .zoom-ov, .ask-ov';
+const LAYERS = '.cam, .zoom-ov, .ask-ov, .rv';
 // Android-Zurück: mit CloseWatcher (kein Seitenwechsel, keine Wisch-Animation der ganzen App),
 // sonst Rückfall auf einen History-Eintrag.
 const HAS_CW = 'CloseWatcher' in window;
@@ -530,7 +539,7 @@ let cw = null;
 function anyLayer() { return !!document.querySelector(LAYERS + ':not(.closing)') || (!$('#sheetWrap').hidden && !$('#sheetWrap').classList.contains('closing')) || pshopMenu; }
 function closeTopLayer() {
   const top = [...document.querySelectorAll(LAYERS)].filter(el => !el.classList.contains('closing')).pop();
-  if (top) {
+  if (top && !(top.classList.contains('rv') && !$('#sheetWrap').hidden && !$('#sheetWrap').classList.contains('closing'))) {
     if (top.classList.contains('cam')) top.querySelector('.cam-x').click();
     else if (top._close) top._close();
     else { top.classList.add('closing'); top.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160 }).onfinish = () => top.remove(); }
@@ -808,6 +817,7 @@ let photoTarget = null, sheetItem = null;
 // Ziel eines Bildes: Produktfoto, Packungsfoto je Supermarkt oder Supermarkt-Logo
 const itemTarget = id => ({ url: `/api/items/${id}/photo`, item: id });
 function targetOf(el) {
+  if (el.matches('.recipe-pic')) return { url: `/api/recipes/${el.dataset.recipe}/photo`, recipe: +el.dataset.recipe };
   if (el.matches('.user-pic')) return { url: `/api/users/${el.dataset.user}/photo`, avatar: true };
   if (el.matches('.logo-drop')) return { url: `/api/shops/${el.dataset.shop}/logo`, logo: true };
   if (el.matches('.price-pic')) return { url: `/api/prices/${el.dataset.item}/${el.dataset.shop}/photo`, keepSheet: +el.dataset.item };
@@ -833,6 +843,7 @@ async function uploadImageFile(target, f) {
 async function photoDone(target) {
   if (target.logo) { await refresh(); return toast('Logo gespeichert'); }
   if (target.avatar) { await refresh(); return toast('Profilbild gespeichert'); }
+  if (target.recipe) { delete RCACHE[target.recipe]; closeSheet(); await refresh(); return toast('Rezeptfoto gespeichert'); }
   if (target.keepSheet) { await refresh(); itemSheet(target.keepSheet); return toast('Packungsfoto gespeichert'); }
   closeSheet(); refresh();
   toast(prefs.view === 'photo' ? 'Foto gespeichert' : 'Foto gespeichert – zum Anzeigen in der Liste auf „Fotos“ umschalten');
@@ -863,7 +874,7 @@ async function handleImageDrop(target, dt) {
   catch (e) { toast(e.message && e.status ? e.message + ' – Tipp: Bild zuerst groß öffnen, dann ziehen' : 'Kein Bild erkannt – Tipp: Bild zuerst groß öffnen, dann ziehen'); }
 }
 document.addEventListener('dragover', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic, .recipe-pic');
   if (!t) return;
   ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy';
   document.querySelectorAll('.drop').forEach(x => x !== t && x.classList.remove('drop'));
@@ -871,7 +882,7 @@ document.addEventListener('dragover', ev => {
 });
 document.addEventListener('dragleave', ev => { const t = ev.target.closest && ev.target.closest('.drop'); if (t && !t.contains(ev.relatedTarget)) t.classList.remove('drop'); });
 document.addEventListener('drop', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic, .recipe-pic');
   if (!t) return;
   ev.preventDefault(); t.classList.remove('drop');
   const target = targetOf(t);
@@ -889,15 +900,15 @@ document.addEventListener('paste', ev => {
 let pressTimer = null, longPressed = false;
 const main = $('#main');
 main.addEventListener('pointerdown', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id]'); if (!t) return;
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], [data-ritem]'); if (!t) return;
   longPressed = false;
-  pressTimer = setTimeout(() => { longPressed = true; if (navigator.vibrate) navigator.vibrate(15); itemSheet(+t.dataset.id); }, 480);
+  pressTimer = setTimeout(() => { longPressed = true; if (navigator.vibrate) navigator.vibrate(15); t.dataset.ritem ? rItemSheet(+t.dataset.ritem) : itemSheet(+t.dataset.id); }, 480);
 });
 ['pointerup', 'pointerleave', 'pointercancel', 'scroll'].forEach(n => main.addEventListener(n, () => clearTimeout(pressTimer), true));
 main.addEventListener('contextmenu', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id]'); if (!t) return;
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], [data-ritem]'); if (!t) return;
   ev.preventDefault();
-  if (ev.pointerType !== 'touch' && !longPressed) { clearTimeout(pressTimer); longPressed = true; itemSheet(+t.dataset.id); }
+  if (ev.pointerType !== 'touch' && !longPressed) { clearTimeout(pressTimer); longPressed = true; t.dataset.ritem ? rItemSheet(+t.dataset.ritem) : itemSheet(+t.dataset.id); }
 });
 main.addEventListener('click', ev => {
   const z = ev.target.closest('[data-zoom]'); if (z) { ev.stopPropagation(); return zoomPhoto(z); }
@@ -910,6 +921,8 @@ main.addEventListener('click', ev => {
   if (ev.target.closest('[data-pricepanel]')) { pricePanel = !pricePanel; return render(); }
   const ps = ev.target.closest('[data-pickshop]');
   if (ps) { prefs.shop = ps.dataset.pickshop; pricePanel = false; savePrefs(); return render(); }
+  const ri = ev.target.closest('[data-ritem]');
+  if (ri) { if (longPressed) { longPressed = false; return; } return checkOffRecipeItem(+ri.dataset.ritem); }
   const t = ev.target.closest('.tile, .rowitem');
   if (t) {
     if (longPressed) { longPressed = false; return; }
@@ -1061,5 +1074,5 @@ const ro = new ResizeObserver(() => {
 });
 ro.observe(document.querySelector('.top'));
 new MutationObserver(() => { const pb = document.getElementById('priceBar'); if (pb && !pb._ro) { pb._ro = 1; ro.observe(pb); } }).observe(document.getElementById('main'), { childList: true, subtree: true });
-render();
-live();
+// erst starten, wenn auch recipes.js geladen ist
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { render(); live(); }); else { render(); live(); }
