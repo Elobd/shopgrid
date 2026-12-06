@@ -370,8 +370,14 @@ async function autoPhotos() {
     let any = false;
     for (const r of todo) {
       db.prepare("UPDATE recipes SET photo_auto = datetime('now') WHERE id = ?").run(r.id);
-      const url = await RECIPES.findPhoto(r.title, photoLog).catch(e => (photoLog('Fehler: ' + e.message), null));
-      if (url && await recipePhotoFromUrl(r.id, url)) { db.prepare("UPDATE recipes SET photo_auto = 'gefunden' WHERE id = ?").run(r.id); any = true; }
+      let url = null;
+      try { url = await RECIPES.findPhoto(r.title, photoLog); }
+      catch (e) {
+        photoLog('Fehler: ' + e.message);
+        if (e.rate) { db.prepare('UPDATE recipes SET photo_auto = NULL WHERE id = ?').run(r.id); setTimeout(autoPhotos, 60 * 60 * 1000); break; }
+      }
+      await new Promise(res => setTimeout(res, 1500));
+      if (url && await recipePhotoFromUrl(r.id, url)) { db.prepare("UPDATE recipes SET photo_auto = 'gefunden' WHERE id = ?").run(r.id); any = true; changed(); }
       else photoLog(`kein passendes Bild für „${r.title}“`);
     }
     if (any) changed();
