@@ -19,7 +19,10 @@ const PORT = Number(process.env.PORT || 8090);
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PHOTOS = path.join(DATA, 'photos');
 const PUBLIC = path.join(__dirname, 'public');
+const ICONDIR = path.join(DATA, 'icons'); // eigene Icons (bleiben bei Updates erhalten)
 fs.mkdirSync(PHOTOS, { recursive: true });
+fs.mkdirSync(ICONDIR, { recursive: true });
+const customIcons = () => { try { return fs.readdirSync(ICONDIR).filter(f => f.endsWith('.svg')).map(f => f.slice(0, -4)); } catch { return []; } };
 
 // ---------- Datenbank ----------
 const db = new DatabaseSync(path.join(DATA, 'shopgrid.db'));
@@ -174,7 +177,7 @@ function state() {
     build: BUILD,
     categories: catOrder(),
     cutout: { state: CUTOUT.status.state, queue: CUTOUT.status.queue, done: CUTOUT.status.done },
-    icons: [...ICONS.LN.map(n => 'ln:' + n), ...ICONS.ALL.map(n => 'fa:' + n)],
+    icons: [...new Set([...ICONS.LN, ...customIcons()])].sort().map(n => 'ln:' + n).concat(ICONS.ALL.map(n => 'fa:' + n)),
     users: db.prepare('SELECT id, name, color, photo FROM users ORDER BY id').all(),
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),
@@ -501,6 +504,16 @@ async function api(req, res, url) {
       changed(); return send(res, 200, { ok: true });
     }
   }
+  // Eigenes Icon ablegen: PUT /api/icons/<name> mit dem SVG-Text; danach beim Produkt icon = "ln:<name>"
+  if ((mm = p.match(/^\/api\/icons\/([a-z0-9-]{1,40})$/))) {
+    const file = path.join(ICONDIR, mm[1] + '.svg');
+    if (m === 'PUT' || m === 'POST') {
+      let svg; try { svg = (await readBody(req, 2e5)).toString('utf8').trim(); } catch (e) { return send(res, 413, { error: e.message }); }
+      if (!/^<svg[\s>]/i.test(svg) || /<script|<foreignObject|\son[a-z]+\s*=|javascript:/i.test(svg)) return send(res, 400, { error: 'Kein gültiges SVG' });
+      fs.writeFileSync(file, svg + '\n'); changed(); return send(res, 200, { icon: 'ln:' + mm[1] });
+    }
+    if (m === 'DELETE') { fs.rmSync(file, { force: true }); changed(); return send(res, 200, { ok: true }); }
+  }
   if ((mm = p.match(/^\/api\/items\/(\d+)\/photo$/))) {
     const id = +mm[1];
     const it = db.prepare('SELECT photo FROM items WHERE id = ?').get(id);
@@ -728,6 +741,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/photos/')) {
       const f = path.join(PHOTOS, path.basename(url.pathname));
       return serveFile(res, f, 'public, max-age=31536000, immutable');
+    }
+    if (url.pathname.startsWith('/icons/ln/')) { // eigene Icons aus data/icons haben Vorrang
+      const own = path.join(ICONDIR, path.basename(decodeURIComponent(url.pathname)));
+      if (fs.existsSync(own)) return serveFile(res, own, 'no-cache');
     }
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/' || !path.extname(rel)) rel = '/index.html';
