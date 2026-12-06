@@ -383,6 +383,11 @@ async function autoPhotos() {
     if (any) changed();
   } finally { autoPhotoBusy = false; }
 }
+// v2 der Fotosuche: automatisch gefundene Bilder der ersten Suche nochmal sauber suchen (eigene Fotos bleiben)
+if (!db.prepare("SELECT value FROM meta WHERE key='autophoto_v2'").get()) {
+  for (const r of db.prepare("SELECT id, photo FROM recipes WHERE photo_auto = 'gefunden'").all()) { rmImage(r.photo); db.prepare('UPDATE recipes SET photo = NULL, photo_auto = NULL WHERE id = ?').run(r.id); }
+  db.prepare("INSERT INTO meta (key, value) VALUES ('autophoto_v2', '1')").run();
+}
 setTimeout(autoPhotos, 20000); setInterval(autoPhotos, 6 * 3600 * 1000);
 // Zutaten eines Rezepts auf die Liste (gelb); "hab ich immer" und Wasser bleiben weg
 function addRecipeToList(planId, recipeId, servings, userId) {
