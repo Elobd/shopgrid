@@ -348,7 +348,9 @@ async function saveRecipe(id, b, userId) {
 }
 async function recipePhotoFromUrl(id, url) {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } });
+    const wm = /(^|\.)wikimedia\.org\//.test(new URL(url).host + '/');
+    const r = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': wm ? RECIPES.WM_UA['User-Agent'] : 'Mozilla/5.0 ShopGrid' } });
+    if (!r.ok) photoLog(`Download ${r.status}: ${url.slice(0, 120)}`);
     const type = r.headers.get('content-type') || '';
     if (r.ok && type.startsWith('image/')) {
       const buf = Buffer.from(await r.arrayBuffer());
@@ -359,6 +361,8 @@ async function recipePhotoFromUrl(id, url) {
 }
 // Rezepte ohne Bild: automatisch ein passendes freies Foto suchen (einmal pro Tag je Rezept, nicht wenn das Bild bewusst gelöscht wurde)
 let autoPhotoBusy = false;
+const photoLogs = [];
+const photoLog = m => { console.log('[rezepte] ' + m); photoLogs.push(new Date().toISOString().slice(0, 19) + ' ' + m); if (photoLogs.length > 80) photoLogs.shift(); };
 async function autoPhotos() {
   if (autoPhotoBusy) return; autoPhotoBusy = true;
   try {
@@ -366,9 +370,9 @@ async function autoPhotos() {
     let any = false;
     for (const r of todo) {
       db.prepare("UPDATE recipes SET photo_auto = datetime('now') WHERE id = ?").run(r.id);
-      const url = await RECIPES.findPhoto(r.title, m => console.log('[rezepte] ' + m)).catch(() => null);
+      const url = await RECIPES.findPhoto(r.title, photoLog).catch(e => (photoLog('Fehler: ' + e.message), null));
       if (url && await recipePhotoFromUrl(r.id, url)) { db.prepare("UPDATE recipes SET photo_auto = 'gefunden' WHERE id = ?").run(r.id); any = true; }
-      else console.log(`[rezepte] kein passendes Bild für „${r.title}“`);
+      else photoLog(`kein passendes Bild für „${r.title}“`);
     }
     if (any) changed();
   } finally { autoPhotoBusy = false; }
@@ -680,6 +684,8 @@ async function api(req, res, url) {
   }
   if (p === '/api/clientlog' && m === 'GET') return send(res, 200, clientLog.slice(-60));
 
+  if (p === '/api/recipes/autophoto' && m === 'GET') return send(res, 200, photoLogs);
+  if (p === '/api/recipes/autophoto' && m === 'POST') { db.prepare("UPDATE recipes SET photo_auto = NULL WHERE photo IS NULL AND COALESCE(photo_auto, '') <> 'aus'").run(); autoPhotos(); return send(res, 200, { ok: true }); }
   if (p === '/api/update' && m === 'GET') return send(res, 200, updater.status());
   if (p === '/api/update' && m === 'PUT') {
     const { token } = await readJson(req);
