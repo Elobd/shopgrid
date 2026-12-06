@@ -87,7 +87,6 @@ const shortName = t => { const w = String(t).split(/\s+/); return w.length > 1 &
 // ---------- Startseite ----------
 function renderRecipes(main) {
   const t = rxTab();
-  const list = rxFiltered(t);
   let top = '';
   if (t === 'plan') top = monthHTML();
   else top = `<div class="rx-hd"><h2>Diese Woche</h2><div class="rx-hb">
@@ -96,14 +95,18 @@ function renderRecipes(main) {
     ${weekHTML()}${todayHTML()}`;
   main.innerHTML = `<div class="rx">${top}
     <div class="rx-tabs" id="rxTabs">${rxTabs().map(([k, n]) => `<button data-rtab="${k}" class="${k === t ? 'on' : ''}">${k === 'mc' ? RX_SVG.mc + 'MC' : esc(n)}</button>`).join('')}</div>
-    <div id="rxBody" class="rx-body">${t === 'plan' ? planBodyHTML() : `
-      ${rxSearchOpen ? `<div class="rx-search"><input id="rxQ" type="search" placeholder="Rezept suchen" value="${esc(rxSearch)}"></div>` : ''}
-      <div class="rx-chips">${['Alle', ...RX_TAGS].map(c => `<button data-rfilter="${c}" class="${(prefs.rfilter || 'Alle') === c ? 'on' : ''}">${c}</button>`).join('')}</div>
-      <div class="rx-cards">${list.length ? list.map(cardHTML).join('') : emptyHTML(t)}</div>`}</div></div>`;
+    <div class="rx-stage" id="rxStage"><div id="rxBody" class="rx-body">${rxBodyHTML(t)}</div></div></div>`;
   const on = $('#rxTabs .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
   if (rxSearchOpen && document.activeElement?.id !== 'rxQ' && rxFocus) { rxFocus = false; const q = $('#rxQ'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 let rxFocus = false;
+function rxBodyHTML(t) {
+  if (t === 'plan') return planBodyHTML();
+  const list = rxFiltered(t);
+  return `${rxSearchOpen ? `<div class="rx-search"><input id="rxQ" type="search" placeholder="Rezept suchen" value="${esc(rxSearch)}"></div>` : ''}
+      <div class="rx-chips">${['Alle', ...RX_TAGS].map(c => `<button data-rfilter="${c}" class="${(prefs.rfilter || 'Alle') === c ? 'on' : ''}">${c}</button>`).join('')}</div>
+      <div class="rx-cards">${list.length ? list.map(cardHTML).join('') : emptyHTML(t)}</div>`;
+}
 function rxFiltered(t) {
   let l = S.recipes || [];
   if (t === 'beide') l = l.filter(bothFav);
@@ -268,19 +271,67 @@ main.addEventListener('click', ev => {
   const c = ev.target.closest('[data-rid]'); if (c) return openRecipe(+c.dataset.rid);
 });
 main.addEventListener('input', ev => { if (ev.target.id === 'rxQ') { rxSearch = ev.target.value; const l = rxFiltered(rxTab()); $('.rx-cards').innerHTML = l.length ? l.map(cardHTML).join('') : emptyHTML(rxTab()); } });
-// Wischen links/rechts wechselt den Reiter
+// Wischen links/rechts wechselt den Reiter – wie ein Karussell: die Nachbarseite fährt mit dem Finger mit
 (() => {
-  let x0 = null, y0 = 0, t0 = 0;
-  main.addEventListener('touchstart', e => { if (tab !== 'recipes' || !e.target.closest('#rxBody')) return (x0 = null); x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); }, { passive: true });
-  main.addEventListener('touchend', e => {
-    if (x0 == null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
-    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6 || Date.now() - t0 > 700) return;
-    const tabs = rxTabs().map(t => t[0]), i = tabs.indexOf(rxTab()), n = i + (dx < 0 ? 1 : -1);
-    if (n < 0 || n >= tabs.length) return;
-    prefs.rtab = tabs[n]; savePrefs(); render();
-    const b = $('#rxBody'); if (b && !REDUCED.matches) b.animate([{ transform: `translateX(${dx < 0 ? 40 : -40}px)`, opacity: .3 }, { transform: 'none', opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  let g = null; // laufende Geste
+  const W = () => ($('#rxStage') || main).clientWidth || innerWidth;
+  const ease = 'cubic-bezier(.2,.8,.2,1)';
+  main.addEventListener('touchstart', e => {
+    g = null;
+    if (tab !== 'recipes' || e.touches.length !== 1 || document.querySelector('.rv') || e.target.closest('.rx-chips, input, .rx-tabs, .rx-week, .rx-month')) return;
+    const tb = $('#rxTabs'); if (!tb || e.touches[0].clientY < tb.getBoundingClientRect().bottom) return;
+    const b = $('#rxBody'); if (!b || b._busy) return;
+    g = { x0: e.touches[0].clientX, y0: e.touches[0].clientY, t0: performance.now(), dx: 0, axis: null, lx: e.touches[0].clientX, lt: performance.now(), v: 0 };
   }, { passive: true });
+  main.addEventListener('touchmove', e => {
+    if (!g) return;
+    const x = e.touches[0].clientX, y = e.touches[0].clientY, dx = x - g.x0, dy = y - g.y0;
+    if (!g.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      g.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+      if (g.axis === 'y') { g = null; return; }
+      // Nachbarseiten vorbereiten
+      const tabs = rxTabs().map(t => t[0]), i = tabs.indexOf(rxTab());
+      g.tabs = tabs; g.i = i; g.w = W();
+      const st = $('#rxStage'), b = $('#rxBody');
+      st.classList.add('moving');
+      g.b = b; g.st = st; g.side = {};
+      for (const d of [-1, 1]) {
+        const k = tabs[i + d]; if (!k) continue;
+        const gh = document.createElement('div'); gh.className = 'rx-body rx-ghost'; gh.innerHTML = rxBodyHTML(k);
+        st.appendChild(gh); g.side[d] = gh;
+      }
+      st.style.minHeight = Math.max(b.offsetHeight, ...Object.values(g.side).map(x => x.offsetHeight)) + 'px';
+    }
+    e.preventDefault();
+    const now = performance.now(); g.v = (x - g.lx) / Math.max(1, now - g.lt); g.lx = x; g.lt = now;
+    const edge = (dx > 0 && !g.side[-1]) || (dx < 0 && !g.side[1]);
+    g.dx = edge ? dx / 3 : dx; // am Rand nur federn
+    paint(g, g.dx);
+  }, { passive: false });
+  function paint(G, dx) {
+    G.b.style.transform = `translate3d(${dx}px,0,0)`;
+    if (G.side[-1]) G.side[-1].style.transform = `translate3d(${dx - G.w}px,0,0)`;
+    if (G.side[1]) G.side[1].style.transform = `translate3d(${dx + G.w}px,0,0)`;
+  }
+  function finish(e) {
+    if (!g || g.axis !== 'x') { g = null; return; }
+    const G = g; g = null;
+    const dir = (G.dx < -G.w * 0.22 || G.v < -0.45) && G.side[1] ? 1 : (G.dx > G.w * 0.22 || G.v > 0.45) && G.side[-1] ? -1 : 0;
+    const target = -dir * G.w, dur = REDUCED.matches ? 0 : Math.min(260, Math.max(140, Math.abs(target - G.dx) / G.w * 320));
+    G.b._busy = true;
+    const els = [G.b, G.side[-1], G.side[1]].filter(Boolean);
+    els.forEach(el => { el.style.transition = `transform ${dur}ms ${ease}`; });
+    if (dir) document.querySelectorAll('#rxTabs button').forEach(bt => bt.classList.toggle('on', bt.dataset.rtab === G.tabs[G.i + dir]));
+    requestAnimationFrame(() => paint(G, target));
+    setTimeout(() => {
+      G.b._busy = false;
+      if (dir) { prefs.rtab = G.tabs[G.i + dir]; savePrefs(); const y = scrollY; render(); scrollTo(0, Math.min(y, document.documentElement.scrollHeight)); }
+      else { els.forEach(el => { el.style.transition = ''; el.style.transform = ''; }); G.st.querySelectorAll('.rx-ghost').forEach(x => x.remove()); G.st.classList.remove('moving'); G.st.style.minHeight = ''; }
+    }, dur + 20);
+  }
+  main.addEventListener('touchend', finish, { passive: true });
+  main.addEventListener('touchcancel', finish, { passive: true });
 })();
 
 // ---------- Ebenen (Detail, Kochmodus, Import): schließen mit Zurück-Geste nach unten ----------

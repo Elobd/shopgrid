@@ -725,3 +725,9 @@ svg.ic.fill { fill: currentColor; }
 .rx-pi .fi { width: 18px; height: 18px; }
 #updToken { min-width: 0; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text, inherit); padding: 0 12px; font: inherit; margin-right: 8px; }
 #updCard .row { display: flex; align-items: center; }
+/* Karussell zwischen den Rezept-Reitern */
+.rx-stage { min-height: 70vh; position: relative; overflow: hidden; touch-action: pan-y; overscroll-behavior-x: none; }
+.rx-stage .rx-body { will-change: transform; }
+.rx-stage .rx-ghost { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; }
+.rx-stage.moving { min-height: 60vh; }
+html, body, #main { overscroll-behavior-x: none; }
