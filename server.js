@@ -660,7 +660,14 @@ async function api(req, res, url) {
   }
   if (p === '/api/clientlog' && m === 'GET') return send(res, 200, clientLog.slice(-60));
 
-  if (p === '/api/health') { res.setHeader('Access-Control-Allow-Origin', '*'); return send(res, 200, { ok: true, version }); }
+  if (p === '/api/update' && m === 'GET') return send(res, 200, updater.status());
+  if (p === '/api/update' && m === 'PUT') {
+    const { token } = await readJson(req);
+    try { updater.setToken(token); } catch (e) { return send(res, 400, { error: e.message }); }
+    await Promise.race([updater.checkNow().catch(e => console.log('[update]', e.message)), new Promise(r => setTimeout(r, 8000))]);
+    return send(res, 200, updater.status());
+  }
+  if (p === '/api/health') { res.setHeader('Access-Control-Allow-Origin', '*'); return send(res, 200, { ok: true, version, build: BUILD, update: updater.status() }); }
   return send(res, 404, { error: 'Unbekannt' });
 }
 

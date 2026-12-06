@@ -362,7 +362,7 @@ function render() {
   if (tab !== 'recipes') rxOnRender();
   if (tab === 'list') return renderList(main);
   pricePanel = false;
-  if (tab === 'settings') return renderSettings(main);
+  if (tab === 'settings') { renderSettings(main); return updFill(); }
   if (tab === 'recipes') { renderRecipes(main); return rxOnRender(); }
   main.innerHTML = `<div class="page">${tab === 'recipes' ? comingCard('🍲', 'Rezepte', 'Eigene Rezepte anlegen, aus dem Internet übernehmen (Teilen → ShopGrid), Zutaten mit einem Tipp auf die Liste – Mengen werden zu Packungen zusammengerechnet. Dazu der Koch-Modus Schritt für Schritt für den Monsieur Cuisine Smart.') : comingCard('🧾', 'Belege & Preisvergleich', 'Kassenbon fotografieren → Produkte werden erkannt und euren Produkten zugeordnet. Danach: Preisvergleich Spar · Hofer · Lidl · Penny (Billa im Ausnahmefall) inklusive Aktionen und Ausgabenübersicht.')}</div>`;
 }
@@ -508,6 +508,9 @@ function renderSettings(main) {
     ${pantryCardHTML()}
     ${installCardHTML()}
     ${alexaCardHTML()}
+    <div class="card" id="updCard"><h3>Updates</h3><p id="updState" class="muted">Wird geprüft …</p>
+      <div id="updForm" hidden><p><small>Euer GitHub-Projekt ist privat. Damit die NAS trotzdem neue Versionen holen kann, braucht sie einmalig einen <b>Lese-Schlüssel</b>: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> öffnen → Name „ShopGrid NAS“ → Ablauf „No expiration“ (oder 1 Jahr) → Repository access: „Only select repositories“ → <b>Elobd/shopgrid</b> → Permissions → Repository permissions → <b>Contents: Read-only</b> → „Generate token“ → Schlüssel kopieren und hier einfügen.</small></p>
+      <div class="row"><input id="updToken" type="password" autocomplete="off" placeholder="github_pat_…" style="flex:1"><button class="btn primary" id="updSave">Speichern</button></div></div></div>
     <div class="card"><h3>Über ShopGrid</h3><p>Version 1.0 (${esc(S.build || '')}) · aktualisiert sich automatisch · läuft auf eurer NAS · ${S.items.length} Produkte im Sortiment<br><small>Icons: Font Awesome Free (CC BY 4.0)</small></p></div>
   </div>`;
 }
@@ -1076,3 +1079,21 @@ ro.observe(document.querySelector('.top'));
 new MutationObserver(() => { const pb = document.getElementById('priceBar'); if (pb && !pb._ro) { pb._ro = 1; ro.observe(pb); } }).observe(document.getElementById('main'), { childList: true, subtree: true });
 // erst starten, wenn auch recipes.js geladen ist
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { render(); live(); }); else { render(); live(); }
+
+// Update-Status (privates GitHub-Projekt → Lese-Schlüssel auf der NAS)
+async function updFill() {
+  const st = $('#updState'), f = $('#updForm'); if (!st) return;
+  let u; try { u = await req('GET', '/api/update'); } catch { st.textContent = 'Status nicht abrufbar.'; return; }
+  if (!$('#updState')) return;
+  const when = u.at ? new Date(u.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' }) : '';
+  st.innerHTML = u.ok ? `✓ Automatische Updates funktionieren${when ? ` (zuletzt geprüft ${when})` : ''}.${u.token ? ' Lese-Schlüssel ist gespeichert.' : ''}`
+    : u.ok === false ? `<b>⚠ ${esc(u.msg)}</b>` : esc(u.msg);
+  f.hidden = !!u.ok && !u.token;
+  if (u.ok && u.token) $('#updToken').placeholder = 'Neuen Schlüssel eintragen (nur wenn nötig)';
+  $('#updSave').onclick = async () => {
+    const t = $('#updToken').value.trim(); if (!t) return toast('Bitte zuerst den Schlüssel einfügen');
+    $('#updSave').disabled = true; st.textContent = 'Wird geprüft …';
+    try { await req('PUT', '/api/update', { token: t }); toast('Schlüssel gespeichert'); } catch (e) { toast(String(e.message || e)); }
+    $('#updToken').value = ''; $('#updSave').disabled = false; updFill();
+  };
+}
