@@ -40,7 +40,9 @@ const favUsers = r => (r.favs || []).map(userById).filter(Boolean);
 const isMine = r => !!(me && (r.favs || []).includes(me.id));
 const bothFav = r => S.users.length > 1 && S.users.every(u => (r.favs || []).includes(u.id));
 function rxTabs() {
-  return [['plan', 'Geplant'], ['beide', '♥ Beide'], ...S.users.map(u => ['u' + u.id, u.name]), ['mc', 'Monsieur Cuisine'], ['alle', 'Alle']];
+  // ♥ Beide zuerst, dann die angemeldete Person, dann die anderen; „Geplant“ ganz hinten (die Woche sieht man oben ohnehin)
+  const us = [...S.users].sort((a, b) => (b.id === me?.id) - (a.id === me?.id));
+  return [['beide', '♥ Beide'], ...us.map(u => ['u' + u.id, u.name]), ['mc', 'Monsieur Cuisine'], ['alle', 'Alle'], ['plan', 'Geplant']];
 }
 function rxTab() { const t = prefs.rtab || 'beide'; return rxTabs().some(x => x[0] === t) ? t : 'beide'; }
 const fmtNum = v => { const r = Math.round(v * 100) / 100; const f = { 0.25: '¼', 0.5: '½', 0.75: '¾' }; const w = Math.floor(r), fr = Math.round((r - w) * 100) / 100; if (f[fr]) return (w ? w : '') + f[fr]; return String(r).replace('.', ','); };
@@ -89,7 +91,7 @@ function renderRecipes(main) {
   const t = rxTab();
   let top = '';
   if (t === 'plan') top = monthHTML();
-  else top = `<div class="rx-hd"><h2>Diese Woche</h2><div class="rx-hb">
+  else top = `<div class="rx-hd"><h2 id="rxWkTitle">${weekTitle(rxWeekOff)}</h2><div class="rx-hb">
       <button class="rx-ib" data-rx="search" title="Suchen">${RX_SVG.search}</button>
       <button class="rx-ib g" data-rx="import" title="Rezept per Link holen">${RX_SVG.link}</button></div></div>
     ${weekHTML()}${todayHTML()}`;
@@ -97,6 +99,7 @@ function renderRecipes(main) {
     <div class="rx-tabs" id="rxTabs">${rxTabs().map(([k, n]) => `<button data-rtab="${k}" class="${k === t ? 'on' : ''}">${k === 'mc' ? RX_SVG.mc + 'MC' : esc(n)}</button>`).join('')}</div>
     <div class="rx-stage" id="rxStage"><div id="rxBody" class="rx-body">${rxBodyHTML(t)}</div></div></div>`;
   const on = $('#rxTabs .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  bindWeeks();
   if (rxSearchOpen && document.activeElement?.id !== 'rxQ' && rxFocus) { rxFocus = false; const q = $('#rxQ'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 let rxFocus = false;
@@ -136,14 +139,42 @@ function cardHTML(r) {
 }
 function weekStart() { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
 const openPlans = () => (S.plan || []).filter(p => !p.cooked_at && rxById(p.recipe_id));
-function weekHTML() {
-  const st = weekStart(), t = today();
-  return `<div class="rx-week">${[0, 1, 2, 3, 4, 5, 6].map(i => {
+// Wochenstreifen: seitlich wischbar durch frühere und kommende Wochen (natives Scrollen, rastet pro Woche ein)
+const WK_BACK = 4, WK_AHEAD = 12;
+let rxWeekOff = 0;
+function weekDaysHTML(off) {
+  const st = weekStart(), t = today(); st.setDate(st.getDate() + off * 7);
+  return `<div class="rx-week" data-woff="${off}">${[0, 1, 2, 3, 4, 5, 6].map(i => {
     const d = new Date(st); d.setDate(st.getDate() + i); const s = ds(d);
     const ps = (S.plan || []).filter(p => p.day === s && rxById(p.recipe_id));
     const r = ps[0] && rxById(ps[0].recipe_id);
-    return `<button class="wd${s === t ? ' on' : ''}" data-rday="${s}">${WD[d.getDay()]}<b>${d.getDate()}</b>${r ? `<i style="${rxBg(r)}">${r.photo ? '' : RX_SVG.pot}</i>${ps.length > 1 ? `<em>+${ps.length - 1}</em>` : ''}` : '<i class="e">+</i>'}</button>`;
+    return `<button class="wd${s === t ? ' on' : ''}${s < t ? ' past' : ''}" data-rday="${s}">${WD[d.getDay()]}<b>${d.getDate()}</b>${r ? `<i style="${rxBg(r)}">${r.photo ? '' : RX_SVG.pot}</i>${ps.length > 1 ? `<em>+${ps.length - 1}</em>` : ''}` : '<i class="e">+</i>'}</button>`;
   }).join('')}</div>`;
+}
+function weekHTML() {
+  const offs = []; for (let o = -WK_BACK; o <= WK_AHEAD; o++) offs.push(o);
+  return `<div class="rx-weeks" id="rxWeeks">${offs.map(weekDaysHTML).join('')}</div>`;
+}
+function weekTitle(off) {
+  if (off === 0) return 'Diese Woche';
+  if (off === 1) return 'Nächste Woche';
+  if (off === -1) return 'Letzte Woche';
+  const a = weekStart(); a.setDate(a.getDate() + off * 7); const b = new Date(a); b.setDate(a.getDate() + 6);
+  return `${a.getDate()}.${a.getMonth() + 1}. – ${b.getDate()}.${b.getMonth() + 1}.`;
+}
+function bindWeeks() {
+  const w = $('#rxWeeks'); if (!w) return;
+  const W = () => w.clientWidth || 1;
+  w.scrollLeft = (rxWeekOff + WK_BACK) * W();
+  const h = $('#rxWkTitle'); if (h) h.textContent = weekTitle(rxWeekOff);
+  let raf = 0;
+  w.addEventListener('scroll', () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      const off = Math.round(w.scrollLeft / W()) - WK_BACK;
+      if (off !== rxWeekOff) { rxWeekOff = off; const t = $('#rxWkTitle'); if (t) t.textContent = weekTitle(off); }
+    });
+  }, { passive: true });
 }
 function nextPlan() {
   const t = today(), ps = openPlans();
@@ -278,7 +309,7 @@ main.addEventListener('input', ev => { if (ev.target.id === 'rxQ') { rxSearch = 
   const ease = 'cubic-bezier(.2,.8,.2,1)';
   main.addEventListener('touchstart', e => {
     g = null;
-    if (tab !== 'recipes' || e.touches.length !== 1 || document.querySelector('.rv') || e.target.closest('.rx-chips, input, .rx-tabs, .rx-week, .rx-month')) return;
+    if (tab !== 'recipes' || e.touches.length !== 1 || document.querySelector('.rv') || e.target.closest('.rx-chips, input, .rx-tabs, .rx-weeks, .rx-month')) return;
     const tb = $('#rxTabs'); if (!tb || e.touches[0].clientY < tb.getBoundingClientRect().bottom) return;
     const b = $('#rxBody'); if (!b || b._busy) return;
     g = { x0: e.touches[0].clientX, y0: e.touches[0].clientY, t0: performance.now(), dx: 0, axis: null, lx: e.touches[0].clientX, lt: performance.now(), v: 0 };

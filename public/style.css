@@ -731,3 +731,8 @@ svg.ic.fill { fill: currentColor; }
 .rx-stage .rx-ghost { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; }
 .rx-stage.moving { min-height: 60vh; }
 html, body, #main { overscroll-behavior-x: none; }
+/* Wochenstreifen seitlich wischbar */
+.rx-weeks { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.rx-weeks::-webkit-scrollbar { display: none; }
+.rx-weeks .rx-week { flex: 0 0 100%; box-sizing: border-box; scroll-snap-align: start; scroll-snap-stop: always; }
+.rx-week .wd.past { opacity: .6; }

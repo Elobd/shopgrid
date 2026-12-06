@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS prices (
   try { db.exec('ALTER TABLE prices ADD COLUMN photo_src TEXT'); } catch {}
   try { db.exec('ALTER TABLE users ADD COLUMN photo TEXT'); } catch {}
   // Rezepte (v1.0)
-  for (const col of ['tags TEXT', 'minutes INTEGER', 'mc INTEGER DEFAULT 0', 'updated_at TEXT'])
+  for (const col of ['tags TEXT', 'minutes INTEGER', 'mc INTEGER DEFAULT 0', 'updated_at TEXT', 'photo_auto TEXT'])
     try { db.exec('ALTER TABLE recipes ADD COLUMN ' + col); } catch {}
   for (const col of ['name TEXT', 'note TEXT', 'sort INTEGER DEFAULT 0'])
     try { db.exec('ALTER TABLE recipe_ingredients ADD COLUMN ' + col); } catch {}
@@ -342,18 +342,38 @@ async function saveRecipe(id, b, userId) {
     db.prepare('DELETE FROM recipe_favs WHERE recipe_id = ?').run(id);
     for (const u of b.favs) if (db.prepare('SELECT id FROM users WHERE id = ?').get(+u)) db.prepare('INSERT OR IGNORE INTO recipe_favs (recipe_id, user_id) VALUES (?, ?)').run(id, +u);
   }
-  if (b.photo_url && /^https?:\/\//i.test(b.photo_url)) {
-    try {
-      const r = await fetch(b.photo_url, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } });
-      const type = r.headers.get('content-type') || '';
-      if (r.ok && type.startsWith('image/')) {
-        const buf = Buffer.from(await r.arrayBuffer());
-        if (buf.length < 8e6) { const old = db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id)?.photo; const f = saveImage(buf, type, 'r' + id); db.prepare('UPDATE recipes SET photo = ? WHERE id = ?').run(f, id); rmImage(old); }
-      }
-    } catch {}
-  }
+  if (b.photo_url && /^https?:\/\//i.test(b.photo_url)) await recipePhotoFromUrl(id, b.photo_url);
+  if (!db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id)?.photo) setTimeout(autoPhotos, 1000); // ohne Bild → passendes Foto suchen
   return id;
 }
+async function recipePhotoFromUrl(id, url) {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': 'Mozilla/5.0 ShopGrid' } });
+    const type = r.headers.get('content-type') || '';
+    if (r.ok && type.startsWith('image/')) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length < 8e6) { const old = db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id)?.photo; const f = saveImage(buf, type, 'r' + id); db.prepare('UPDATE recipes SET photo = ? WHERE id = ?').run(f, id); rmImage(old); return true; }
+    }
+  } catch {}
+  return false;
+}
+// Rezepte ohne Bild: automatisch ein passendes freies Foto suchen (einmal pro Tag je Rezept, nicht wenn das Bild bewusst gelöscht wurde)
+let autoPhotoBusy = false;
+async function autoPhotos() {
+  if (autoPhotoBusy) return; autoPhotoBusy = true;
+  try {
+    const todo = db.prepare("SELECT id, title FROM recipes WHERE photo IS NULL AND COALESCE(photo_auto, '') <> 'aus' AND (photo_auto IS NULL OR photo_auto < datetime('now', '-1 day'))").all();
+    let any = false;
+    for (const r of todo) {
+      db.prepare("UPDATE recipes SET photo_auto = datetime('now') WHERE id = ?").run(r.id);
+      const url = await RECIPES.findPhoto(r.title, m => console.log('[rezepte] ' + m)).catch(() => null);
+      if (url && await recipePhotoFromUrl(r.id, url)) { db.prepare("UPDATE recipes SET photo_auto = 'gefunden' WHERE id = ?").run(r.id); any = true; }
+      else console.log(`[rezepte] kein passendes Bild für „${r.title}“`);
+    }
+    if (any) changed();
+  } finally { autoPhotoBusy = false; }
+}
+setTimeout(autoPhotos, 20000); setInterval(autoPhotos, 6 * 3600 * 1000);
 // Zutaten eines Rezepts auf die Liste (gelb); "hab ich immer" und Wasser bleiben weg
 function addRecipeToList(planId, recipeId, servings, userId) {
   const r = recipeFull(recipeId); if (!r) return [];
@@ -576,7 +596,7 @@ async function api(req, res, url) {
   if ((mm = p.match(/^\/api\/recipes\/(\d+)\/photo$/))) {
     const id = +mm[1], r = db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id);
     if (!r) return send(res, 404, { error: 'Rezept nicht gefunden' });
-    if (m === 'DELETE') { rmImage(r.photo); db.prepare('UPDATE recipes SET photo = NULL WHERE id = ?').run(id); }
+    if (m === 'DELETE') { rmImage(r.photo); db.prepare("UPDATE recipes SET photo = NULL, photo_auto = 'aus' WHERE id = ?").run(id); }
     else { let file; try { file = await imageFromRequest(req, 'r' + id); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
       rmImage(r.photo); db.prepare('UPDATE recipes SET photo = ? WHERE id = ?').run(file, id); }
     changed(); return send(res, 200, { ok: true });
