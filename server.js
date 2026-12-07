@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS prices (
   try { db.exec('ALTER TABLE prices ADD COLUMN url TEXT'); } catch {}
   try { db.exec('ALTER TABLE prices ADD COLUMN photo_src TEXT'); } catch {}
   try { db.exec('ALTER TABLE users ADD COLUMN photo TEXT'); } catch {}
+  try { db.exec('ALTER TABLE users ADD COLUMN pin TEXT'); } catch {}
   // Rezepte (v1.0)
   for (const col of ['tags TEXT', 'minutes INTEGER', 'mc INTEGER DEFAULT 0', 'updated_at TEXT', 'photo_auto TEXT'])
     try { db.exec('ALTER TABLE recipes ADD COLUMN ' + col); } catch {}
@@ -178,7 +179,7 @@ function state() {
     categories: catOrder(),
     cutout: { state: CUTOUT.status.state, queue: CUTOUT.status.queue, done: CUTOUT.status.done },
     icons: [...new Set([...ICONS.LN, ...customIcons()])].sort().map(n => 'ln:' + n).concat(ICONS.ALL.map(n => 'fa:' + n)),
-    users: db.prepare('SELECT id, name, color, photo FROM users ORDER BY id').all(),
+    users: db.prepare('SELECT id, name, color, photo, (pin IS NOT NULL) AS has_pin FROM users ORDER BY id').all().map(u => ({ ...u, has_pin: !!u.has_pin })),
     items: db.prepare('SELECT id, name, category, icon, photo, pack_size FROM items ORDER BY name COLLATE NOCASE').all(),
     list: db.prepare('SELECT item_id, spec, added_by, added_at FROM list ORDER BY added_at').all(),
     recent: db.prepare('SELECT item_id, bought_by, bought_at FROM recent ORDER BY bought_at DESC LIMIT 24').all(),
@@ -309,6 +310,24 @@ async function runPhotoQueue() {
 
 // ---------- Rezepte ----------
 const jsonArr = s => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+// Person auf einem Gerät: optionaler 4-stelliger PIN. Wer ihn kennt, bekommt einen Geräteschlüssel (tok).
+// Ändert sich der PIN, werden alte Schlüssel ungültig.
+function userSecret() {
+  let v = db.prepare("SELECT value FROM meta WHERE key='user_secret'").get()?.value;
+  if (!v) { v = crypto.randomBytes(24).toString('hex'); db.prepare("INSERT INTO meta (key, value) VALUES ('user_secret', ?)").run(v); }
+  return v;
+}
+const pinHash = (pin, salt = crypto.randomBytes(8).toString('hex')) => salt + ':' + crypto.createHash('sha256').update(salt + ':' + pin).digest('hex');
+const pinOk = (stored, pin) => { if (!stored) return true; const salt = stored.split(':')[0]; const a = Buffer.from(pinHash(String(pin || ''), salt)), b = Buffer.from(stored); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+const userTok = u => crypto.createHmac('sha256', userSecret()).update(u.id + ':' + (u.pin || '')).digest('hex').slice(0, 32);
+// darf dieses Gerät für Person uid handeln? (nur nötig, wenn die Person einen PIN hat)
+function userAllowed(uid, tok) {
+  const u = db.prepare('SELECT id, pin FROM users WHERE id = ?').get(+uid);
+  if (!u) return false;
+  return !u.pin || tok === userTok(u);
+}
+const pinTries = new Map();
+
 function recipeSummaries() {
   const favs = db.prepare('SELECT recipe_id, user_id FROM recipe_favs').all();
   return db.prepare('SELECT id, title, photo, minutes, tags, mc, servings, source_url, created_by, created_at, updated_at FROM recipes ORDER BY title COLLATE NOCASE').all()
@@ -436,6 +455,26 @@ async function api(req, res, url) {
     db.prepare('INSERT OR IGNORE INTO users (name, color) VALUES (?, ?)').run(String(name).trim().slice(0, 30), color || '#e4572e');
     const u = db.prepare('SELECT id, name, color FROM users WHERE name = ?').get(String(name).trim());
     changed(); return send(res, 200, u);
+  }
+  if ((mm = p.match(/^\/api\/users\/(\d+)\/(unlock|pin)$/)) && m === 'POST') {
+    const u = db.prepare('SELECT id, pin FROM users WHERE id = ?').get(+mm[1]);
+    if (!u) return send(res, 404, { error: 'Person nicht gefunden' });
+    const b = await readJson(req);
+    const t = pinTries.get(u.id) || { n: 0, until: 0 };
+    if (u.pin && t.until > Date.now()) return send(res, 429, { error: 'Zu viele Versuche – bitte kurz warten' });
+    const given = mm[2] === 'unlock' ? b.pin : b.old;
+    if (u.pin && !pinOk(u.pin, given)) {
+      t.n++; if (t.n >= 5) { t.until = Date.now() + 60000; t.n = 0; } pinTries.set(u.id, t);
+      return send(res, 403, { error: 'PIN stimmt nicht' });
+    }
+    pinTries.delete(u.id);
+    if (mm[2] === 'pin') {
+      const pin = String(b.pin || '');
+      if (pin && !/^\d{4}$/.test(pin)) return send(res, 400, { error: 'PIN muss 4 Ziffern haben' });
+      db.prepare('UPDATE users SET pin = ? WHERE id = ?').run(pin ? pinHash(pin) : null, u.id);
+      changed();
+    }
+    return send(res, 200, { tok: userTok(db.prepare('SELECT id, pin FROM users WHERE id = ?').get(u.id)) });
   }
   if (p === '/api/categories/order' && m === 'PUT') {
     const b = await readJson(req);
@@ -606,6 +645,8 @@ async function api(req, res, url) {
   if (p === '/api/recipes' && m === 'POST') {
     const b = await readJson(req);
     if (!String(b.title || '').trim()) return send(res, 400, { error: 'Titel fehlt' });
+    // Favorit nur für sich selbst setzen
+    b.favs = Array.isArray(b.favs) && userAllowed(b.user_id, b.tok) ? b.favs.filter(u => +u === +b.user_id) : [];
     const id = await saveRecipe(null, b, b.user_id);
     changed(b.user_id); return send(res, 200, recipeFull(id));
   }
@@ -613,7 +654,7 @@ async function api(req, res, url) {
     const id = +mm[1];
     if (!db.prepare('SELECT id FROM recipes WHERE id = ?').get(id)) return send(res, 404, { error: 'Rezept nicht gefunden' });
     if (m === 'GET') return send(res, 200, recipeFull(id));
-    if (m === 'PUT') { const b = await readJson(req); await saveRecipe(id, b, b.user_id); changed(b.user_id); return send(res, 200, recipeFull(id)); }
+    if (m === 'PUT') { const b = await readJson(req); delete b.favs; await saveRecipe(id, b, b.user_id); changed(b.user_id); return send(res, 200, recipeFull(id)); }
     if (m === 'DELETE') {
       rmImage(db.prepare('SELECT photo FROM recipes WHERE id = ?').get(id)?.photo);
       db.prepare('DELETE FROM recipe_list WHERE recipe_id = ?').run(id);
@@ -630,8 +671,9 @@ async function api(req, res, url) {
     changed(); return send(res, 200, { ok: true });
   }
   if ((mm = p.match(/^\/api\/recipes\/(\d+)\/fav$/)) && m === 'PUT') {
-    const { user_id, on } = await readJson(req);
+    const { user_id, on, tok } = await readJson(req);
     if (!db.prepare('SELECT id FROM users WHERE id = ?').get(+user_id)) return send(res, 400, { error: 'Person fehlt' });
+    if (!userAllowed(user_id, tok)) return send(res, 403, { error: 'Bitte zuerst mit deinem PIN anmelden', pin: true });
     if (on) db.prepare('INSERT OR IGNORE INTO recipe_favs (recipe_id, user_id) VALUES (?, ?)').run(+mm[1], +user_id);
     else db.prepare('DELETE FROM recipe_favs WHERE recipe_id = ? AND user_id = ?').run(+mm[1], +user_id);
     changed(+user_id); return send(res, 200, { ok: true });

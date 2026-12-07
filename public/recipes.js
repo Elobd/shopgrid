@@ -4,6 +4,7 @@
 // ---------- Zustand ----------
 let rxSearch = '', rxSearchOpen = false, rxMonth = 0;
 const RX_TAGS = ['Frühstück', 'Süßspeise', 'Hauptgericht', 'Fleisch', 'Vegetarisch'];
+const RX_NEU = 'Zuletzt hinzugefügt';
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const RX_SVG = {
   mc: '<svg class="ic" viewBox="0 0 24 24"><path d="M7 3.5h8l1.2 2.3H5.8z"/><path d="M6 5.8h10v6.2a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3z"/><path d="M16 8h1.8a1.2 1.2 0 0 1 1.2 1.2v1.6a1.2 1.2 0 0 1-1.2 1.2H16"/><rect x="3.8" y="15" width="14.4" height="5.5" rx="1.6"/><circle cx="11" cy="17.8" r="1.1"/></svg>',
@@ -107,7 +108,7 @@ function rxBodyHTML(t) {
   if (t === 'plan') return planBodyHTML();
   const list = rxFiltered(t);
   return `${rxSearchOpen ? `<div class="rx-search"><input id="rxQ" type="search" placeholder="Rezept suchen" value="${esc(rxSearch)}"></div>` : ''}
-      <div class="rx-chips">${['Alle', ...RX_TAGS].map(c => `<button data-rfilter="${c}" class="${(prefs.rfilter || 'Alle') === c ? 'on' : ''}">${c}</button>`).join('')}</div>
+      <div class="rx-chips rx-filter">${['Alle', RX_NEU, ...RX_TAGS].map(c => `<button data-rfilter="${c}" class="${(prefs.rfilter || 'Alle') === c ? 'on' : ''}">${c === RX_NEU ? RX_SVG.clock : ''}${c}</button>`).join('')}</div>
       <div class="rx-cards">${list.length ? list.map(cardHTML).join('') : emptyHTML(t)}</div>`;
 }
 function rxFiltered(t) {
@@ -116,7 +117,8 @@ function rxFiltered(t) {
   else if (t === 'mc') l = l.filter(r => r.mc);
   else if (t.startsWith('u')) l = l.filter(r => (r.favs || []).includes(+t.slice(1)));
   const f = prefs.rfilter || 'Alle';
-  if (f !== 'Alle') l = l.filter(r => (r.tags || []).includes(f));
+  if (f === RX_NEU) l = l.slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || b.id - a.id).slice(0, 20);
+  else if (f !== 'Alle') l = l.filter(r => (r.tags || []).includes(f));
   const q = rxSearch.trim().toLowerCase(); if (q) l = l.filter(r => r.title.toLowerCase().includes(q));
   return l;
 }
@@ -231,7 +233,16 @@ async function toggleFav(id) {
   const on = !isMine(r);
   r.favs = on ? [...(r.favs || []), me.id] : (r.favs || []).filter(x => x !== me.id);
   render(); rxDetailUpdate();
-  await send('PUT', `/api/recipes/${id}/fav`, { user_id: me.id, on });
+  try { await req('PUT', `/api/recipes/${id}/fav`, { user_id: me.id, on, tok: me.tok }); }
+  catch (e) {
+    if (e.status === 403) { // anderes Gerät/Profil ohne gültigen PIN → zurücknehmen und PIN fragen
+      r.favs = !on ? [...(r.favs || []), me.id] : (r.favs || []).filter(x => x !== me.id); render(); rxDetailUpdate();
+      if (await unlockAs(me.id)) return toggleFav(id);
+      return;
+    }
+    if (e.status) { toast(e.message); return refresh(); }
+    outbox.push({ method: 'PUT', url: `/api/recipes/${id}/fav`, body: { user_id: me.id, on, tok: me.tok } }); store.set('sg_outbox', outbox); setOffline(true);
+  }
 }
 async function addRecipeToList(id, servings, day) {
   const r = rxById(id); if (!r) return;
@@ -555,7 +566,7 @@ async function editSheet(id, draft) {
   const pic = sh.querySelector('.recipe-pic'); if (pic) pic.onclick = () => pickPhoto({ url: `/api/recipes/${id}/photo`, recipe: id });
   sh.querySelector('[data-esave]').onclick = async () => {
     const body = { title: $('#eTitle').value.trim(), minutes: +$('#eMin').value || null, servings: +$('#eServ').value || 4, tags, mc: $('#eMc').checked ? 1 : 0,
-      ingredients_text: $('#eIng').value, steps: $('#eSteps').value, mc_steps: $('#eMcs').value, user_id: me?.id };
+      ingredients_text: $('#eIng').value, steps: $('#eSteps').value, mc_steps: $('#eMcs').value, user_id: me?.id, tok: me?.tok };
     if (!body.title) return $('#eTitle').focus();
     if (!id) { body.favs = r.favs || (me ? [me.id] : []); body.photo_url = ($('#eImg') && $('#eImg').value.trim()) || r.photo_url || null; body.source_url = r.source_url || null; }
     try {
@@ -645,7 +656,7 @@ function openImport(link) {
     if (a === 'manual') return editSheet(null, rxImp.draft || undefined);
     if (a === 'save') return saveImport();
     if (a === 'edit') return editSheet(null, { ...rxImp.draft, favs: rxImp.favs });
-    const f = ev.target.closest('[data-ifav]'); if (f) { const u = +f.dataset.ifav; rxImp.favs = rxImp.favs.includes(u) ? rxImp.favs.filter(x => x !== u) : [...rxImp.favs, u]; return drawImport(); }
+    const f = ev.target.closest('[data-ifav]'); if (f) { const u = +f.dataset.ifav; if (!me || u !== me.id) return toast('Favoriten setzt jede Person selbst'); rxImp.favs = rxImp.favs.includes(u) ? rxImp.favs.filter(x => x !== u) : [...rxImp.favs, u]; return drawImport(); }
     if (ev.target.closest('[data-imc]')) { rxImp.draft.mc = rxImp.draft.mc ? 0 : 1; return drawImport(); }
     const t = ev.target.closest('[data-itag]'); if (t) { const g = t.dataset.itag, d = rxImp.draft; d.tags = d.tags.includes(g) ? d.tags.filter(x => x !== g) : [...d.tags, g]; return drawImport(); }
     const o = ev.target.closest('[data-iopen]'); if (o) { el._close(); return openRecipe(+o.dataset.iopen); }
@@ -671,7 +682,7 @@ async function saveImport() {
   const d = rxImp && rxImp.draft; if (!d) return;
   rxImp.busy = true; drawImport();
   try {
-    const j = await req('POST', '/api/recipes', { ...d, favs: rxImp.favs, user_id: me?.id });
+    const j = await req('POST', '/api/recipes', { ...d, favs: rxImp.favs, user_id: me?.id, tok: me?.tok });
     await refresh(); closeImport(); openRecipe(j.id); toast('Rezept gespeichert');
   } catch (e) { toast(e.status ? e.message : 'Keine Verbindung zur NAS'); if (rxImp) { rxImp.busy = false; drawImport(); } }
 }
@@ -691,7 +702,7 @@ function drawImport() {
       <div class="pc"><h4>${esc(d.title)}</h4><p>${d.servings} Portionen${d.minutes ? ` · ${d.minutes} Min.` : ''} · ${esc(d.host || '')}</p>
         <div class="ok"><i>✓ ${d.ingredients.length} Zutaten</i><i>✓ ${d.steps.length + d.mc_steps.length} Schritte</i>${d.photo_url ? '<i>✓ Foto</i>' : ''}</div>
         <details class="imp-ing"><summary>Zutaten und zugeordnete Produkte</summary>${d.ingredients.map(i => `<div>${esc(i.text)}${i.item ? ` <span>→ ${esc(i.item)}</span>` : ' <span class="new">→ neues Produkt</span>'}</div>`).join('')}</details></div></div>
-      <div class="imp-who">Wo soll es aufscheinen?<div class="tg">${S.users.map(u => `<button data-ifav="${u.id}" class="${rxImp.favs.includes(u.id) ? 'on' : ''}">${avHTML(u, 'sm')} ${esc(u.name)} ${rxImp.favs.includes(u.id) ? '♥' : '♡'}</button>`).join('')}
+      <div class="imp-who">Als Favorit merken?<div class="tg">${S.users.filter(u => me && u.id === me.id).map(u => `<button data-ifav="${u.id}" class="${rxImp.favs.includes(u.id) ? 'on' : ''}">${avHTML(u, 'sm')} ${esc(u.name)} ${rxImp.favs.includes(u.id) ? '♥' : '♡'}</button>`).join('')}
         <button data-imc class="mo${d.mc ? ' on' : ''}">${RX_SVG.mc} MC</button></div></div>
       <div class="imp-who">Kategorien<div class="rx-chips">${RX_TAGS.map(t => `<button data-itag="${t}" class="${d.tags.includes(t) ? 'on' : ''}">${t}</button>`).join('')}</div></div>
       <div class="imp-btns"><button class="btn" data-i="edit">Vorher bearbeiten</button><button class="btn primary" data-i="save"${rxImp.busy ? ' disabled' : ''}>${rxImp.busy ? 'Wird gespeichert …' : 'Rezept speichern'}</button></div>` : ''}

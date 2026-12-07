@@ -287,6 +287,41 @@ function askYesNo(text) {
     ov.onclick = e => { const y = e.target.closest('[data-yes]'), n = e.target.closest('[data-no]') || e.target === ov; if (y || n) { ov.remove(); res(!!y); } };
   });
 }
+// PIN-Eingabe (4 Ziffern) im App-Stil; liefert die Ziffern oder null
+function askPin(text) {
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className = 'ask-ov';
+    ov.innerHTML = `<div class="ask"><p>${text}</p><input class="pin-in" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="• • • •"><p class="pin-err" hidden></p>
+      <div class="ask-btns"><button class="btn" data-no>Abbrechen</button><button class="btn primary" data-yes>OK</button></div></div>`;
+    document.body.appendChild(ov);
+    const inp = ov.querySelector('input'); setTimeout(() => inp.focus(), 50);
+    const done = v => { ov.remove(); res(v); };
+    const ok = () => { const v = inp.value.replace(/\D/g, ''); if (v.length !== 4) { inp.focus(); return; } done(v); };
+    inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 4); };
+    inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+    ov.onclick = e => { if (e.target.closest('[data-yes]')) ok(); else if (e.target.closest('[data-no]') || e.target === ov) done(null); };
+  });
+}
+// Dieses Gerät einer Person zuordnen (mit PIN, falls sie einen hat)
+async function unlockAs(uid) {
+  const u = userById(uid); if (!u) return false;
+  let pin = null;
+  for (let i = 0; i < 3; i++) {
+    if (u.has_pin) { pin = await askPin(`${i ? '<b>PIN stimmt nicht.</b> ' : ''}PIN von <b>${esc(u.name)}</b> eingeben`); if (pin == null) return false; }
+    try { const j = await req('POST', `/api/users/${uid}/unlock`, { pin }); me = { id: uid, tok: j.tok }; store.set('sg_user', me); return true; }
+    catch (e) { if (e.status !== 403 || !u.has_pin) { toast(e.status ? e.message : 'Keine Verbindung zur NAS'); return false; } }
+  }
+  return false;
+}
+async function setPin() {
+  const u = me && userById(me.id); if (!u) return;
+  let old = null;
+  if (u.has_pin) { old = await askPin('Bisherigen PIN eingeben'); if (old == null) return; }
+  const pin = await askPin(`Neuen 4-stelligen PIN für <b>${esc(u.name)}</b> wählen${u.has_pin ? '<br><small>(0000 = PIN entfernen)</small>' : ''}`); if (pin == null) return;
+  if (pin !== '0000' || !u.has_pin) { const p2 = await askPin('PIN zur Sicherheit nochmal eingeben'); if (p2 == null) return; if (p2 !== pin) return toast('Die beiden PINs waren verschieden'); }
+  try { const j = await req('POST', `/api/users/${u.id}/pin`, { old, pin: pin === '0000' && u.has_pin ? '' : pin }); me = { id: u.id, tok: j.tok }; store.set('sg_user', me); await refresh(); toast(pin === '0000' && u.has_pin ? 'PIN entfernt' : 'PIN gespeichert'); }
+  catch (e) { toast(e.status ? e.message : 'Keine Verbindung zur NAS'); }
+}
 function galMenu(btn) {
   const ov = document.createElement('div'); ov.className = 'ask-ov';
   ov.innerHTML = `<div class="ask"><p><b>Foto ${esc(GAL_SHOPS.find(g => g[0] === btn.dataset.shop)?.[1] || '')}</b></p>
@@ -487,7 +522,7 @@ function userPic(u) { return u && u.photo ? `background-image:url('/photos/${enc
 function renderSettings(main) {
   const users = S.users.map(u => `<div class="row prof-row"><div class="user-chip"><span class="dot big user-pic" data-user="${u.id}" title="Foto antippen oder hierher ziehen" style="background-color:${u.color};${userPic(u)}">${esc(initial(u.name))}<i class="cam">${SVG_CAM}</i></span>
       <span>${esc(u.name)}${me && me.id === u.id ? ' <small style="color:var(--muted)">(du)</small>' : ''}<small class="prof-sub">${u.photo ? 'eigenes Foto' : 'kein Foto'}</small></span></div>
-    <span class="prof-btns"><button class="btn user-pic" data-user="${u.id}">${u.photo ? 'Foto ändern' : 'Foto wählen'}</button>${me && me.id === u.id ? '' : `<button class="btn" data-switch="${u.id}">Wechseln</button>`}</span></div>`).join('');
+    <span class="prof-btns"><button class="btn user-pic" data-user="${u.id}">${u.photo ? 'Foto ändern' : 'Foto wählen'}</button>${me && me.id === u.id ? `<button class="btn" data-setpin>${u.has_pin ? 'PIN ändern' : 'PIN festlegen'}</button>` : `<button class="btn" data-switch="${u.id}">${u.has_pin ? '🔒 ' : ''}Wechseln</button>`}</span></div>`).join('');
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-pref="${key}" data-val="${v}" class="${prefs[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   main.innerHTML = `<div class="page">
     <div class="card"><h3>Farbschema</h3><div class="swatches">${Object.entries(THEMES).map(([n, c]) => `<button class="swatch${prefs.theme === n ? ' on' : ''}" style="background:${c}" data-theme="${n}" title="${n}"></button>`).join('')}</div></div>
@@ -496,7 +531,7 @@ function renderSettings(main) {
       <div class="row"><span>Kachelgröße</span>${seg('tile', [['s', 'S'], ['m', 'M'], ['l', 'L']])}</div>
       <div class="row"><span>Produkte zeigen als</span>${seg('view', [['icon', 'Icons'], ['photo', 'Fotos']])}</div>
     </div>
-    <div class="card"><h3>Profile</h3><p class="meta">Euer Foto erscheint statt dem Buchstaben, z. B. bei den Herzen der Rezepte. Am PC: Bild auf den Kreis ziehen.</p>${users || '<p>Noch niemand angelegt.</p>'}
+    <div class="card"><h3>Profile</h3><p class="meta">Euer Foto erscheint statt dem Buchstaben, z. B. bei den Herzen der Rezepte. Am PC: Bild auf den Kreis ziehen.<br>Mit einem <b>PIN</b> kann nur die Person selbst ihre Lieblingsrezepte ändern – zum Wechseln auf ein anderes Profil braucht man dann deren PIN.</p>${users || '<p>Noch niemand angelegt.</p>'}
       <div class="row"><span>Meine Farbe (ohne Foto)</span><div class="swatches">${USER_COLORS.map(c => `<button class="swatch${me && userById(me.id)?.color === c ? ' on' : ''}" style="background:${c};width:28px;height:28px" data-ucolor="${c}"></button>`).join('')}</div></div>
       <button class="btn block" data-adduser style="margin-top:8px">+ Person hinzufügen</button></div>
     <div class="card"><h3>Supermärkte</h3>
@@ -770,12 +805,12 @@ function userSheet(force) {
   const sh = $('#sheet');
   let color = USER_COLORS[S.users.length % USER_COLORS.length];
   sh.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; sh.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === b)); });
-  sh.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { me = { id: +b.dataset.pick }; store.set('sg_user', me); closeSheet(); render(); });
+  sh.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { if (await unlockAs(+b.dataset.pick)) { closeSheet(); render(); } });
   sh.querySelector('[data-create]').onclick = async () => {
     const name = $('#uName').value.trim(); if (!name) return $('#uName').focus();
     try {
       const u = await req('POST', '/api/users', { name, color });
-      if (force || !me) { me = { id: u.id }; store.set('sg_user', me); }
+      if (force || !me) await unlockAs(u.id);
       closeSheet(); refresh();
     } catch { toast('Keine Verbindung zur NAS'); }
   };
@@ -821,6 +856,7 @@ let photoTarget = null, sheetItem = null;
 const itemTarget = id => ({ url: `/api/items/${id}/photo`, item: id });
 function targetOf(el) {
   if (el.matches('.recipe-pic')) return { url: `/api/recipes/${el.dataset.recipe}/photo`, recipe: +el.dataset.recipe };
+  if (el.matches('.rx-card[data-rid]')) return { url: `/api/recipes/${el.dataset.rid}/photo`, recipe: +el.dataset.rid, card: true };
   if (el.matches('.user-pic')) return { url: `/api/users/${el.dataset.user}/photo`, avatar: true };
   if (el.matches('.logo-drop')) return { url: `/api/shops/${el.dataset.shop}/logo`, logo: true };
   if (el.matches('.price-pic')) return { url: `/api/prices/${el.dataset.item}/${el.dataset.shop}/photo`, keepSheet: +el.dataset.item };
@@ -846,7 +882,7 @@ async function uploadImageFile(target, f) {
 async function photoDone(target) {
   if (target.logo) { await refresh(); return toast('Logo gespeichert'); }
   if (target.avatar) { await refresh(); return toast('Profilbild gespeichert'); }
-  if (target.recipe) { delete RCACHE[target.recipe]; closeSheet(); await refresh(); return toast('Rezeptfoto gespeichert'); }
+  if (target.recipe) { delete RCACHE[target.recipe]; if (!target.card) closeSheet(); await refresh(); return toast('Rezeptfoto gespeichert'); }
   if (target.keepSheet) { await refresh(); itemSheet(target.keepSheet); return toast('Packungsfoto gespeichert'); }
   closeSheet(); refresh();
   toast(prefs.view === 'photo' ? 'Foto gespeichert' : 'Foto gespeichert – zum Anzeigen in der Liste auf „Fotos“ umschalten');
@@ -877,7 +913,7 @@ async function handleImageDrop(target, dt) {
   catch (e) { toast(e.message && e.status ? e.message + ' – Tipp: Bild zuerst groß öffnen, dann ziehen' : 'Kein Bild erkannt – Tipp: Bild zuerst groß öffnen, dann ziehen'); }
 }
 document.addEventListener('dragover', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic, .recipe-pic');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic, .recipe-pic, .rx-card[data-rid]');
   if (!t) return;
   ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy';
   document.querySelectorAll('.drop').forEach(x => x !== t && x.classList.remove('drop'));
@@ -885,7 +921,7 @@ document.addEventListener('dragover', ev => {
 });
 document.addEventListener('dragleave', ev => { const t = ev.target.closest && ev.target.closest('.drop'); if (t && !t.contains(ev.relatedTarget)) t.classList.remove('drop'); });
 document.addEventListener('drop', ev => {
-  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic, .recipe-pic');
+  const t = ev.target.closest('.tile[data-id], .rowitem[data-id], .dropzone, .logo-drop, .price-pic, .user-pic, .recipe-pic, .rx-card[data-rid]');
   if (!t) return;
   ev.preventDefault(); t.classList.remove('drop');
   const target = targetOf(t);
@@ -942,7 +978,8 @@ main.addEventListener('click', ev => {
   const tg = ev.target.closest('[data-toggle]');
   if (tg) { const [k, a, b] = tg.dataset.toggle.split(':'); prefs[k] = prefs[k] === a ? b : a; savePrefs(); return render(); }
   const pr = ev.target.closest('[data-pref]'); if (pr) { prefs[pr.dataset.pref] = pr.dataset.val; savePrefs(); return render(); }
-  const sw = ev.target.closest('[data-switch]'); if (sw) { me = { id: +sw.dataset.switch }; store.set('sg_user', me); return render(); }
+  const sw = ev.target.closest('[data-switch]'); if (sw) { unlockAs(+sw.dataset.switch).then(ok => ok && render()); return; }
+  if (ev.target.closest('[data-setpin]')) return setPin();
   const uc = ev.target.closest('[data-ucolor]'); if (uc && me) { send('PATCH', `/api/users/${me.id}`, { color: uc.dataset.ucolor }).then(refresh); return; }
   if (ev.target.closest('[data-adduser]')) return userSheet(false);
   const ax = ev.target.closest('[data-alexa]');

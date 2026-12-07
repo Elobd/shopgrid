@@ -736,3 +736,12 @@ html, body, #main { overscroll-behavior-x: none; }
 .rx-weeks::-webkit-scrollbar { display: none; }
 .rx-weeks .rx-week { flex: 0 0 100%; box-sizing: border-box; scroll-snap-align: start; scroll-snap-stop: always; }
 .rx-week .wd.past { opacity: .6; }
+/* Filter: alle Auswahlknöpfe sichtbar (umbrechen statt seitlich schieben) */
+.rx-chips.rx-filter { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
+.rx-chips.rx-filter button { display: inline-flex; align-items: center; gap: 4px; }
+.rx-chips.rx-filter button svg { width: 13px; height: 13px; }
+/* Bild auf eine Rezeptkarte ziehen (PC) */
+.rx-card.drop { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.rx-card.drop .th { opacity: .55; }
+/* PIN-Eingabe */
+.pin-in { font-size: 28px; letter-spacing: 12px; text-align: center; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; box-sizing: border-box; }
