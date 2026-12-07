@@ -458,6 +458,9 @@ function renderList(main) {
 
 // ---------- Animation: Produkt wandert in die Liste bzw. zurück (wie bei Bring) ----------
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+// zuletzt angetippte Kachel: von dort startet der Flug (Produkt steht oft doppelt da – „Zuletzt gekauft“ und Kategorie)
+let lastTap = null;
+const tapOf = id => lastTap && lastTap.id === id && performance.now() - lastTap.t < 1500 ? lastTap : null;
 function flipBefore(main) {
   const m = new Map();
   main.querySelectorAll('#inner .tile[data-id], #inner .rowitem[data-id]').forEach(el => {
@@ -477,17 +480,26 @@ function flipAfter(main, before) {
     const was = before.get(id); if (!was) continue;
     const gone = was.filter(w => !now.some(n => n.key === w.key));   // Platz, den das Produkt verlassen hat
     const fresh = now.filter(n => !was.some(w => w.key === n.key));  // Platz, an dem es neu auftaucht
-    if (gone.length !== 1 || !fresh.length) continue;
+    if (!gone.length || !fresh.length) continue;
+    const tap = tapOf(+id);
+    if (lastTap && performance.now() - lastTap.t < 1500 && !tap) continue; // nach einem Tipp nur das angetippte Produkt fliegen lassen
+    // Start: die angetippte Stelle, sonst „Zuletzt gekauft“ (Rückgängig) – damit Hin- und Rückweg gleich sind
+    const from = gone.length === 1 ? gone[0] : gone.find(g => tap && g.key === tap.key) || gone.find(g => g.key === 'recent') || gone[0];
     // abgehakt: taucht in „Zuletzt gekauft“ UND in der Kategorie auf → zu „Zuletzt gekauft“ fliegen
     const target = fresh.length === 1 ? fresh[0] : fresh.find(f => f.key === 'recent');
     if (!target) continue;
     const b = target.el.getBoundingClientRect();
-    if (b.width) { moves.push({ el: target.el, a: gone[0].r, b }); continue; }
+    const st = target.key === 'list' && $('#stickyTop')?.getBoundingClientRect();
+    if (b.width && st && b.top + b.height / 2 < st.bottom) { // Liste weggescrollt → zur fixen Überschrift „Einkaufsliste“ fliegen
+      const h = $('#listHead h2').getBoundingClientRect(), w = from.r.width * .35;
+      moves.push({ el: null, a: from.r, b: { left: h.left + 24, top: h.top + h.height / 2 - w / 2, width: w, height: w }, src: target.el }); continue;
+    }
+    if (b.width) { moves.push({ el: target.el, a: from.r, b }); continue; }
     // Bereich zugeklappt → zur Überschrift fliegen und dort verschwinden
     const head = target.el.closest('section')?.querySelector('.section-head');
     const hr = head && head.getBoundingClientRect(); if (!hr || !hr.width) continue;
-    const w = gone[0].r.width * .35;
-    moves.push({ el: null, a: gone[0].r, b: { left: hr.left + 24, top: hr.top + hr.height / 2 - w / 2, width: w, height: w }, src: target.el });
+    const w = from.r.width * .35;
+    moves.push({ el: null, a: from.r, b: { left: hr.left + 24, top: hr.top + hr.height / 2 - w / 2, width: w, height: w }, src: target.el });
   }
   if (!moves.length || moves.length > 8) return; // nur bei einzelnen Änderungen, nicht beim Neuladen
   // nur die Kacheln fliegen lassen, die die Liste betreten oder verlassen haben
@@ -967,6 +979,7 @@ main.addEventListener('click', ev => {
     if (longPressed) { longPressed = false; return; }
     if (t.dataset.new) return addText(query);
     const id = +t.dataset.id;
+    lastTap = { id, key: t.closest('section')?.dataset.key, t: performance.now() };
     if (query) { addItem(id); query = ''; render(); return; }
     return onList(id) ? checkOff(id) : addItem(id);
   }
